@@ -1,0 +1,133 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="fairino5_v6_robot">
+    <xacro:arg name="initial_positions_file" default="initial_positions.yaml" />
+    <xacro:arg name="prefix" default=""/>
+
+    <xacro:include filename="$(find fairino_description)/urdf/fairino5_v6.urdf" />
+    <xacro:include filename="fairino5_v6_robot.ros2_control.xacro" />
+    <xacro:fairino5_v6_robot_ros2_control name="FakeSystem" initial_positions_file="$(arg initial_positions_file)"/>
+
+    <xacro:include filename="$(find schnuck_fr_description)/urdf/schnuck_gripper_hardware.xacro"/>
+    <xacro:gripper parent="$(arg prefix)wrist3_link"/>
+
+    <!-- ===== TCP (tool centre point) = tip of the gripper fingers =====
+         Measured from schnuck_collision.stl: fingertips are 0.157 m from gripper_base_link
+         (= 0.262 m from the wrist3_link frame, 0.163 m past the flange face). -->
+    <link name="tcp"/>
+    <joint name="gripper_to_tcp" type="fixed">
+        <parent link="gripper_base_link"/>
+        <child link="tcp"/>
+        <origin xyz="0 0 0.157" rpy="0 0 0"/>
+    </joint>
+
+    <!-- ===== Payload: always carried, part of the robot =====
+         A box clamped between the fingertips. The gripper mesh is frozen OPEN with a 5 cm gap
+         between the fingertips, so the box is 5 cm thick to fill that gap exactly.
+         16 x 5 x 12 cm, 5 kg. The top 3 cm sit between the fingers, the rest hangs below.
+         Change the numbers here only; inertia is computed automatically (solid box). -->
+    <xacro:property name="load_mass" value="3.0"/>
+    <xacro:property name="load_x" value="0.16"/>   <!-- width            -->
+    <xacro:property name="load_y" value="0.05"/>   <!-- thickness = gap between the fingertips -->
+    <xacro:property name="load_z" value="0.12"/>   <!-- height           -->
+    <xacro:property name="load_grip_depth" value="0.03"/>  <!-- how far it reaches up between the fingers -->
+
+    <link name="payload">
+        <inertial>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <mass value="${load_mass}"/>
+            <inertia ixx="${load_mass/12*(load_y**2 + load_z**2)}" ixy="0" ixz="0"
+                     iyy="${load_mass/12*(load_x**2 + load_z**2)}" iyz="0"
+                     izz="${load_mass/12*(load_x**2 + load_y**2)}"/>
+        </inertial>
+        <visual>
+            <geometry><box size="${load_x} ${load_y} ${load_z}"/></geometry>
+            <material name="payload_orange"><color rgba="0.95 0.55 0.1 1"/></material>
+        </visual>
+        <collision>
+            <geometry><box size="${load_x} ${load_y} ${load_z}"/></geometry>
+        </collision>
+    </link>
+    <joint name="tcp_to_payload" type="fixed">
+        <parent link="tcp"/>
+        <child link="payload"/>
+        <origin xyz="0 0 ${load_z/2 - load_grip_depth}" rpy="0 0 0"/>
+    </joint>
+    <link name="table">
+        <visual>
+            <geometry><box size="3.35 1.52 1.0"/></geometry>
+            <material name="table_gray"><color rgba="0.7 0.7 0.7 1"/></material>
+        </visual>
+        <collision>
+            <geometry><box size="3.35 1.52 1.0"/></geometry>
+        </collision>
+    </link>
+
+    <!-- Table is NOT rotated anymore: its axes are parallel to the robot base axes.
+         The robot stays at the same spot on the table as before: (0, -0.6) from the table centre.
+         Height: table surface is 0.354 m below the robot base = cylinder (0.353) + gap (0.001),
+         so the robot sits exactly on top of zylinder_base. -->
+    <joint name="base_to_table" type="fixed">
+        <parent link="base_link"/>
+        <child link="table"/>
+        <origin xyz="0 0.6 -0.854" rpy="0 0 0"/>
+    </joint>
+
+    <link name="table_surface"/>
+
+    <joint name="base_to_table_surface" type="fixed">
+        <parent link="base_link"/>
+        <child link="table_surface"/>
+        <origin xyz="0 0.6 -0.354" rpy="0 0 0"/>
+    </joint>
+
+    <!-- ===== Cylinders on the table (taken from the old ROS2_BA fairino5_v6_edited.urdf) =====
+         Each cylinder stands on the table surface. Positions are relative to "table_surface". -->
+    <xacro:property name="cyl_radius" value="0.150"/>
+    <xacro:property name="cyl_length" value="0.353"/>
+    <xacro:property name="cyl_gap" value="0.001"/>  <!-- tiny gap so the cylinder doesn't touch the table -->
+
+    <xacro:macro name="table_cylinder" params="name x y">
+        <link name="${name}">
+            <visual>
+                <geometry><cylinder radius="${cyl_radius}" length="${cyl_length}"/></geometry>
+                <material name="cylinder_gray"><color rgba="0.7 0.7 0.7 0.4"/></material>
+            </visual>
+            <collision>
+                <geometry><cylinder radius="${cyl_radius}" length="${cyl_length}"/></geometry>
+            </collision>
+        </link>
+        <joint name="table_surface_to_${name}" type="fixed">
+            <parent link="table_surface"/>
+            <child link="${name}"/>
+            <origin xyz="${x} ${y} ${cyl_length/2 + cyl_gap}" rpy="0 0 0"/>
+        </joint>
+    </xacro:macro>
+
+    <!-- ===== Invisible wall behind the table =====
+         Along the long table edge next to the robot (the open side), so the arm can't swing
+         out over the edge and take easy routes. Collision only (no <visual>), so RViz doesn't
+         show it, but the planner treats it as solid. Turn on "Show Robot Collision" in RViz to see it. -->
+    <xacro:property name="wall_thickness" value="0.02"/>
+    <xacro:property name="wall_height" value="2.5"/>     <!-- from the floor (1 m below the table top) up to 1.5 m above it -->
+    <xacro:property name="wall_gap" value="0.24"/>       <!-- distance behind the table edge. Closer = harder planning.
+                                                              0.24 m: blocks swinging out, ~4% of normal poses over the table.
+                                                              Closer than ~0.10 m the upper arm hits it in most poses. -->
+    <link name="back_wall">
+        <collision>
+            <geometry><box size="3.35 ${wall_thickness} ${wall_height}"/></geometry>
+        </collision>
+    </link>
+    <joint name="table_surface_to_back_wall" type="fixed">
+        <parent link="table_surface"/>
+        <child link="back_wall"/>
+        <origin xyz="0 ${-(0.76 + wall_gap + wall_thickness/2)} ${wall_height/2 - 1.0}" rpy="0 0 0"/>
+    </joint>
+
+    <!-- zylinder_base sits directly under the robot -->
+    <xacro:table_cylinder name="zylinder_base" x="0.0"  y="-0.6"/>
+    <xacro:table_cylinder name="zylinder_1"    x="1.5"  y="-0.6"/>
+    <xacro:table_cylinder name="zylinder_2"    x="-1.5" y="-0.6"/>
+    <xacro:table_cylinder name="zylinder_3"    x="0.0"  y="0.6"/>
+    <xacro:table_cylinder name="zylinder_4"    x="1.5"  y="0.6"/>
+    <xacro:table_cylinder name="zylinder_5"    x="-1.5" y="0.6"/>
+</robot>

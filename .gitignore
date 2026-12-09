@@ -1,0 +1,13 @@
+.vscode
+.prettierignore
+
+build/
+install/
+log/
+
+__pycache__/
+*.pyc
+
+/src/my_code/OMPL_traj
+/src/my_code/b_splines_traj
+src/my_code/results/
