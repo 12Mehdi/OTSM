@@ -1,10 +1,14 @@
 """Collision check: does the robot hit the environment anywhere along a trajectory?
 
 Checked: every moving robot part (arm links, gripper, payload) against
-  - the fixed environment in the URDF (table, cylinders, back_wall) and
-  - the obstacle boxes that were in MoveIt's scene when the path was planned
-    (saved in the path file under "obstacles" by plan_paths.py).
-NOT checked: the robot against itself (MoveIt already did that for the waypoints).
+  - the fixed parts in the URDF (the cylinder under the robot),
+  - the obstacles that were in MoveIt's scene when the path was planned
+    (saved in the path file under "obstacles" by plan_paths.py), and
+  - the workcell from scenes.py (table, cylinders, back wall) if the path file
+    doesn't contain it (e.g. older paths, planned when it was still in the URDF).
+Optional (give an SRDF): the robot against itself, e.g. wrist vs. upper arm.
+  Pairs listed in the SRDF as <disable_collisions> are skipped, as in MoveIt.
+  The planner (plan_ompl.py) uses this; the optimizer does not need it.
 
 Sign convention (same as constraints.py): g <= 0 -> no collision.
     g = share of the checked poses that collide (0.25 = a quarter of them)
@@ -16,6 +20,7 @@ so the number of checks stays about the same for every candidate.
 """
 
 import os
+import xml.etree.ElementTree as ET
 
 import numpy as np
 
@@ -37,10 +42,44 @@ def package_dirs(urdf_path):
     return [d for d in dirs if os.path.isdir(d)]
 
 
-def _box_shape(prim):
-    if prim["type"] != "box":
-        raise ValueError(f"obstacle type {prim['type']!r} not supported (only box)")
-    return coal.Box(*[float(v) for v in prim["dimensions"]])
+def default_srdf(urdf_path):
+    """The FR5 SRDF in the workspace, or None if it is not there."""
+    dirs = package_dirs(urdf_path)
+    for d in dirs:
+        f = os.path.join(
+            d, "fairino5_v6_moveit2_config", "config", "fairino5_v6_robot.srdf"
+        )
+        if os.path.isfile(f):
+            return f
+    return None
+
+
+def disabled_pairs(srdf_path):
+    """Link pairs the SRDF says never need checking (as sorted tuples)."""
+    root = ET.parse(srdf_path).getroot()
+    return {
+        tuple(sorted((e.get("link1"), e.get("link2"))))
+        for e in root.iter("disable_collisions")
+    }
+
+
+def _shape(prim):
+    d = [float(v) for v in prim["dimensions"]]
+    if prim["type"] == "box":
+        return coal.Box(*d)
+    if prim["type"] == "cylinder":  # MoveIt order: [height, radius]
+        return coal.Cylinder(d[1], d[0])
+    raise ValueError(
+        f"obstacle type {prim['type']!r} not supported (only box, cylinder)"
+    )
+
+
+def with_workcell(obstacles):
+    """Add the workcell (scenes.py) parts that are missing from the obstacle list."""
+    from my_code.scenes.scenes import WORKCELL, to_obstacle
+
+    have = {o["id"] for o in obstacles}
+    return list(obstacles) + [to_obstacle(w) for w in WORKCELL if w["name"] not in have]
 
 
 def _se3(pin, pose):
@@ -54,7 +93,7 @@ def _se3(pin, pose):
 class CollisionChecker:
     """Create once per path (it loads the meshes), then call check() often."""
 
-    def __init__(self, urdf_path, obstacles=(), step=0.01, margin=0.0):
+    def __init__(self, urdf_path, obstacles=(), step=0.01, margin=0.0, srdf=None):
         import pinocchio as pin
 
         self.pin = pin
@@ -76,7 +115,7 @@ class CollisionChecker:
         self.moving = [(i, frame(g)) for i, g in enumerate(geoms) if g.parentJoint > 0]
         # quick pre-test: a sphere around each moving part (centre in its own frame)
         self.spheres = {}
-        for i, _ in self.moving:
+        for i in range(len(geoms)):
             bv = geoms[i].geometry
             bv.computeLocalAABB()
             lo, hi = np.array(bv.aabb_local.min_), np.array(bv.aabb_local.max_)
@@ -87,14 +126,31 @@ class CollisionChecker:
             if g.parentJoint == 0 and frame(g) != "base_link"  # base: robot itself
         ]
         self.obstacle_names = []
-        for o in obstacles:
+        for o in with_workcell(obstacles):
             M_obj = self._frame_pose(o.get("frame_id", "base_link")) * _se3(
                 pin, o["pose"]
             )
             for prim in o["primitives"]:
                 M = M_obj * _se3(pin, prim["pose"])
-                self.static.append((o["id"], _box_shape(prim), M))
+                self.static.append((o["id"], _shape(prim), M))
             self.obstacle_names.append(o["id"])
+        # robot vs. itself: every pair of robot parts that can move relative to
+        # each other, except the pairs the SRDF switches off
+        self.self_pairs = []
+        if srdf:
+            off = disabled_pairs(srdf)
+            robot = self.moving + [
+                (i, frame(g)) for i, g in enumerate(geoms) if frame(g) == "base_link"
+            ]
+            for a, (i, li) in enumerate(robot):
+                for j, lj in robot[a + 1 :]:
+                    same_body = geoms[i].parentJoint == geoms[j].parentJoint
+                    if (
+                        li != lj
+                        and not same_body
+                        and tuple(sorted((li, lj))) not in off
+                    ):
+                        self.self_pairs.append((i, j, li, lj))
         # world-axis box around every obstacle, for the quick pre-test
         boxes = [self._world_box(s, M) for _, s, M in self.static]
         self.lo = np.array([b[0] for b in boxes])
@@ -141,6 +197,19 @@ class CollisionChecker:
                 res = coal.CollisionResult()
                 if coal.collide(geoms[i].geometry, Mi, shape, M, self.request, res):
                     found.add((link, name))
+        for i, j, li, lj in self.self_pairs:
+            Mi, Mj = self.gdata.oMg[i], self.gdata.oMg[j]
+            (ci, ri), (cj, rj) = self.spheres[i], self.spheres[j]
+            gap = (Mi.rotation @ ci + Mi.translation) - (
+                Mj.rotation @ cj + Mj.translation
+            )
+            if gap @ gap > (ri + rj) ** 2:
+                continue  # far apart
+            res = coal.CollisionResult()
+            if coal.collide(
+                geoms[i].geometry, Mi, geoms[j].geometry, Mj, self.request, res
+            ):
+                found.add((li, lj))
         return found
 
     def check_indices(self, q):

@@ -10,10 +10,6 @@ import os
 import subprocess
 from datetime import datetime
 
-import rclpy
-from moveit_msgs.msg import PlanningSceneComponents
-from moveit_msgs.srv import GetPlanningScene
-
 PATHS_DIR = os.path.normpath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "OMPL_traj")
 )
@@ -38,6 +34,10 @@ def get_obstacles(timeout_sec=5.0):
     """Ask MoveIt for the collision objects currently in the planning scene.
     Returns a list of dicts (empty list if there are none).
     Returns None if the scene could not be read."""
+    import rclpy  # only needed here, so the rest of this file works without ROS
+    from moveit_msgs.msg import PlanningSceneComponents
+    from moveit_msgs.srv import GetPlanningScene
+
     if not rclpy.ok():
         rclpy.init()
     node = rclpy.create_node("scene_reader")

@@ -1,8 +1,21 @@
 #!/bin/bash
+# ./run.sh          -> RViz only (pretend robot)
+# ./run.sh gazebo   -> Gazebo + RViz (simulated robot)
+# Both load the workcell (table, cylinders, back wall) automatically once MoveIt is up.
+cd "$(dirname "$0")"
 source /opt/ros/jazzy/setup.bash
 colcon build
 source install/setup.bash
+export PYTHONPATH="$PWD/src:$PYTHONPATH"
 # full robot model (robot + gripper + payload) for the Python code (energy, torque limits)
 ros2 run xacro xacro src/frcobot_ros2/fairino5_v6_moveit2_config/config/fairino5_v6_robot.urdf.xacro > src/fr5_full.urdf
-ros2 launch fairino5_v6_moveit2_config demo.launch.py
+ 
+# loads the workcell in the background as soon as MoveIt is ready
+python3 src/my_code/scenes/scene_loader.py workcell --wait &
+ 
+if [ "$1" == "gazebo" ]; then
+    ros2 launch fairino_gazebo otsm_gazebo.launch.py
+else
+    ros2 launch fairino5_v6_moveit2_config demo.launch.py
+fi
  

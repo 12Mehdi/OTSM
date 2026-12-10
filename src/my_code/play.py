@@ -1,6 +1,6 @@
 """Show an exported B-spline trajectory on the robot.
 
-Usage (start ./run.sh first):
+Usage (start ./run.sh first, or for --gazebo: ros2 launch fairino_gazebo otsm_gazebo.launch.py):
     python3 play.py                          # choose from the LATEST result (menu)
     python3 play.py compromise               # fastest / lowest_energy / lowest_jerk / compromise
     python3 play.py compromise --run <folder>   # from another results folder
@@ -26,7 +26,7 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from my_code.b_splines.bspline_traj import load_trajectory
 from my_code.OMPL_planning.plan_joint_space import get_current_joints
 
-ACTION = "/joint_trajectory_controller/follow_joint_trajectory"
+ACTION = "/fairino5_controller/follow_joint_trajectory"
 PICKS = ["fastest", "compromise", "lowest_energy", "lowest_jerk"]
 RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
 START_TOLERANCE = 0.01  # rad

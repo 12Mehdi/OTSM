@@ -262,8 +262,14 @@ def main():
         for q in paths
     ]
     if settings["collision"]:
-        names = sorted({o["id"] for j in jobs for o in (j["obstacles"] or [])})
-        print(f"Collision check ON: table, cylinders, back_wall + {names}")
+        from my_code.scenes.scenes import WORKCELL_NAMES
+
+        names = sorted(
+            {o["id"] for j in jobs for o in (j["obstacles"] or [])} - WORKCELL_NAMES
+        )
+        print(
+            f"Collision check ON: workcell (table, cylinders, back_wall) + {names or 'no boxes'}"
+        )
     else:
         print("Collision check OFF")
 

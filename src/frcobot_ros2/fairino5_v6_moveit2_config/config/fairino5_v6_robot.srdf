@@ -51,42 +51,6 @@
     <!-- Payload is clamped in the gripper, so it always touches it -->
     <disable_collisions link1="gripper_base_link" link2="payload" reason="Adjacent"/>
     <disable_collisions link1="wrist3_link" link2="payload" reason="Never"/>
-    <disable_collisions link1="base_link" link2="table" reason="Adjacent"/>
-    <!-- Static environment (table + cylinders + robot base): these never move relative to each other -->
+    <!-- The robot stands on zylinder_base. (Table, other cylinders and wall are scene obstacles now, see scenes.py) -->
     <disable_collisions link1="base_link" link2="zylinder_base" reason="Adjacent"/>
-    <disable_collisions link1="base_link" link2="zylinder_1" reason="Never"/>
-    <disable_collisions link1="base_link" link2="zylinder_2" reason="Never"/>
-    <disable_collisions link1="base_link" link2="zylinder_3" reason="Never"/>
-    <disable_collisions link1="base_link" link2="zylinder_4" reason="Never"/>
-    <disable_collisions link1="base_link" link2="zylinder_5" reason="Never"/>
-    <disable_collisions link1="table" link2="zylinder_base" reason="Adjacent"/>
-    <disable_collisions link1="table" link2="zylinder_1" reason="Adjacent"/>
-    <disable_collisions link1="table" link2="zylinder_2" reason="Adjacent"/>
-    <disable_collisions link1="table" link2="zylinder_3" reason="Adjacent"/>
-    <disable_collisions link1="table" link2="zylinder_4" reason="Adjacent"/>
-    <disable_collisions link1="table" link2="zylinder_5" reason="Adjacent"/>
-    <disable_collisions link1="zylinder_base" link2="zylinder_1" reason="Never"/>
-    <disable_collisions link1="zylinder_base" link2="zylinder_2" reason="Never"/>
-    <disable_collisions link1="zylinder_base" link2="zylinder_3" reason="Never"/>
-    <disable_collisions link1="zylinder_base" link2="zylinder_4" reason="Never"/>
-    <disable_collisions link1="zylinder_base" link2="zylinder_5" reason="Never"/>
-    <disable_collisions link1="zylinder_1" link2="zylinder_2" reason="Never"/>
-    <disable_collisions link1="zylinder_1" link2="zylinder_3" reason="Never"/>
-    <disable_collisions link1="zylinder_1" link2="zylinder_4" reason="Never"/>
-    <disable_collisions link1="zylinder_1" link2="zylinder_5" reason="Never"/>
-    <disable_collisions link1="zylinder_2" link2="zylinder_3" reason="Never"/>
-    <disable_collisions link1="zylinder_2" link2="zylinder_4" reason="Never"/>
-    <disable_collisions link1="zylinder_2" link2="zylinder_5" reason="Never"/>
-    <disable_collisions link1="zylinder_3" link2="zylinder_4" reason="Never"/>
-    <disable_collisions link1="zylinder_3" link2="zylinder_5" reason="Never"/>
-    <disable_collisions link1="zylinder_4" link2="zylinder_5" reason="Never"/>
-    <!-- Invisible back wall is static like the table -->
-    <disable_collisions link1="back_wall" link2="base_link" reason="Never"/>
-    <disable_collisions link1="back_wall" link2="table" reason="Never"/>
-    <disable_collisions link1="back_wall" link2="zylinder_base" reason="Never"/>
-    <disable_collisions link1="back_wall" link2="zylinder_1" reason="Never"/>
-    <disable_collisions link1="back_wall" link2="zylinder_2" reason="Never"/>
-    <disable_collisions link1="back_wall" link2="zylinder_3" reason="Never"/>
-    <disable_collisions link1="back_wall" link2="zylinder_4" reason="Never"/>
-    <disable_collisions link1="back_wall" link2="zylinder_5" reason="Never"/>
 </robot>

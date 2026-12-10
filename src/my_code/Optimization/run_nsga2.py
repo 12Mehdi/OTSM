@@ -71,7 +71,10 @@ def make_collision_checker(urdf, path_file):
             "(MoveIt running) or use --no-collision."
         )
     checker = CollisionChecker(urdf, obstacles)
-    print(f"collision check: environment + {checker.obstacle_names} from {path_file}")
+    from my_code.scenes.scenes import WORKCELL_NAMES
+
+    boxes = [n for n in checker.obstacle_names if n not in WORKCELL_NAMES]
+    print(f"collision check: workcell + {boxes or 'no boxes'} from {path_file}")
     return checker
 
 

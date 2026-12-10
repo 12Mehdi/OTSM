@@ -2,10 +2,19 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="fairino5_v6_robot">
     <xacro:arg name="initial_positions_file" default="initial_positions.yaml" />
     <xacro:arg name="prefix" default=""/>
+    <!-- true only when started from Gazebo (fairino_gazebo/launch/otsm_gazebo.launch.py) -->
+    <xacro:arg name="sim_gazebo" default="false"/>
+    <xacro:arg name="gazebo_controllers" default=""/>
 
     <xacro:include filename="$(find fairino_description)/urdf/fairino5_v6.urdf" />
     <xacro:include filename="fairino5_v6_robot.ros2_control.xacro" />
-    <xacro:fairino5_v6_robot_ros2_control name="FakeSystem" initial_positions_file="$(arg initial_positions_file)"/>
+    <xacro:if value="$(arg sim_gazebo)">
+        <xacro:fairino5_v6_robot_ros2_control name="FakeSystem" initial_positions_file="$(arg initial_positions_file)"
+                                              plugin="gz_ros2_control/GazeboSimSystem"/>
+    </xacro:if>
+    <xacro:unless value="$(arg sim_gazebo)">
+        <xacro:fairino5_v6_robot_ros2_control name="FakeSystem" initial_positions_file="$(arg initial_positions_file)"/>
+    </xacro:unless>
 
     <xacro:include filename="$(find schnuck_fr_description)/urdf/schnuck_gripper_hardware.xacro"/>
     <xacro:gripper parent="$(arg prefix)wrist3_link"/>
@@ -52,26 +61,12 @@
         <child link="payload"/>
         <origin xyz="0 0 ${load_z/2 - load_grip_depth}" rpy="0 0 0"/>
     </joint>
-    <link name="table">
-        <visual>
-            <geometry><box size="3.35 1.52 1.0"/></geometry>
-            <material name="table_gray"><color rgba="0.7 0.7 0.7 1"/></material>
-        </visual>
-        <collision>
-            <geometry><box size="3.35 1.52 1.0"/></geometry>
-        </collision>
-    </link>
+    <!-- ===== Table, cylinders and back wall are NOT part of the robot anymore =====
+         They are obstacles in MoveIt's scene, defined in my_code/scenes/scenes.py (WORKCELL)
+         and loaded automatically by run.sh. Only the frame "table_surface" stays here,
+         because the scenes are measured from it, plus the cylinder the robot stands on.
 
-    <!-- Table is NOT rotated anymore: its axes are parallel to the robot base axes.
-         The robot stays at the same spot on the table as before: (0, -0.6) from the table centre.
-         Height: table surface is 0.354 m below the robot base = cylinder (0.353) + gap (0.001),
-         so the robot sits exactly on top of zylinder_base. -->
-    <joint name="base_to_table" type="fixed">
-        <parent link="base_link"/>
-        <child link="table"/>
-        <origin xyz="0 0.6 -0.854" rpy="0 0 0"/>
-    </joint>
-
+         Table surface is 0.354 m below the robot base = cylinder (0.353) + gap (0.001). -->
     <link name="table_surface"/>
 
     <joint name="base_to_table_surface" type="fixed">
@@ -80,54 +75,44 @@
         <origin xyz="0 0.6 -0.354" rpy="0 0 0"/>
     </joint>
 
-    <!-- ===== Cylinders on the table (taken from the old ROS2_BA fairino5_v6_edited.urdf) =====
-         Each cylinder stands on the table surface. Positions are relative to "table_surface". -->
+    <!-- ===== zylinder_base: the cylinder the robot stands on (part of the robot) =====
+         Its collision shape is 2.2 cm shorter at the bottom: MoveIt pads every robot part by 1 cm
+         (default_robot_padding), so the full cylinder would "touch" the table. Looks unchanged. -->
     <xacro:property name="cyl_radius" value="0.150"/>
     <xacro:property name="cyl_length" value="0.353"/>
-    <xacro:property name="cyl_gap" value="0.001"/>  <!-- tiny gap so the cylinder doesn't touch the table -->
-
-    <xacro:macro name="table_cylinder" params="name x y">
-        <link name="${name}">
-            <visual>
-                <geometry><cylinder radius="${cyl_radius}" length="${cyl_length}"/></geometry>
-                <material name="cylinder_gray"><color rgba="0.7 0.7 0.7 0.4"/></material>
-            </visual>
-            <collision>
-                <geometry><cylinder radius="${cyl_radius}" length="${cyl_length}"/></geometry>
-            </collision>
-        </link>
-        <joint name="table_surface_to_${name}" type="fixed">
-            <parent link="table_surface"/>
-            <child link="${name}"/>
-            <origin xyz="${x} ${y} ${cyl_length/2 + cyl_gap}" rpy="0 0 0"/>
-        </joint>
-    </xacro:macro>
-
-    <!-- ===== Invisible wall behind the table =====
-         Along the long table edge next to the robot (the open side), so the arm can't swing
-         out over the edge and take easy routes. Collision only (no <visual>), so RViz doesn't
-         show it, but the planner treats it as solid. Turn on "Show Robot Collision" in RViz to see it. -->
-    <xacro:property name="wall_thickness" value="0.02"/>
-    <xacro:property name="wall_height" value="2.5"/>     <!-- from the floor (1 m below the table top) up to 1.5 m above it -->
-    <xacro:property name="wall_gap" value="0.24"/>       <!-- distance behind the table edge. Closer = harder planning.
-                                                              0.24 m: blocks swinging out, ~4% of normal poses over the table.
-                                                              Closer than ~0.10 m the upper arm hits it in most poses. -->
-    <link name="back_wall">
+    <xacro:property name="cyl_gap" value="0.001"/>
+    <xacro:property name="cyl_cut" value="0.022"/>
+    <link name="zylinder_base">
+        <visual>
+            <geometry><cylinder radius="${cyl_radius}" length="${cyl_length}"/></geometry>
+            <material name="cylinder_gray"><color rgba="0.55 0.55 0.58 1"/></material>
+        </visual>
         <collision>
-            <geometry><box size="3.35 ${wall_thickness} ${wall_height}"/></geometry>
+            <origin xyz="0 0 ${cyl_cut/2}" rpy="0 0 0"/>
+            <geometry><cylinder radius="${cyl_radius}" length="${cyl_length - cyl_cut}"/></geometry>
         </collision>
     </link>
-    <joint name="table_surface_to_back_wall" type="fixed">
+    <joint name="table_surface_to_zylinder_base" type="fixed">
         <parent link="table_surface"/>
-        <child link="back_wall"/>
-        <origin xyz="0 ${-(0.76 + wall_gap + wall_thickness/2)} ${wall_height/2 - 1.0}" rpy="0 0 0"/>
+        <child link="zylinder_base"/>
+        <origin xyz="0 -0.6 ${cyl_length/2 + cyl_gap}" rpy="0 0 0"/>
     </joint>
 
-    <!-- zylinder_base sits directly under the robot -->
-    <xacro:table_cylinder name="zylinder_base" x="0.0"  y="-0.6"/>
-    <xacro:table_cylinder name="zylinder_1"    x="1.5"  y="-0.6"/>
-    <xacro:table_cylinder name="zylinder_2"    x="-1.5" y="-0.6"/>
-    <xacro:table_cylinder name="zylinder_3"    x="0.0"  y="0.6"/>
-    <xacro:table_cylinder name="zylinder_4"    x="1.5"  y="0.6"/>
-    <xacro:table_cylinder name="zylinder_5"    x="-1.5" y="0.6"/>
+    <!-- ===== Gazebo only =====
+         Bolt the robot to the world so it doesn't fall over, with the table's bottom on the floor
+         (table centre is 0.854 m below the base, half the table height is 0.5 m -> 1.354 m).
+         Then load the plugin that lets ros2_control move the simulated joints. -->
+    <xacro:if value="$(arg sim_gazebo)">
+        <link name="world"/>
+        <joint name="world_to_base" type="fixed">
+            <parent link="world"/>
+            <child link="base_link"/>
+            <origin xyz="0 0 1.354" rpy="0 0 0"/>
+        </joint>
+        <gazebo>
+            <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+                <parameters>$(arg gazebo_controllers)</parameters>
+            </plugin>
+        </gazebo>
+    </xacro:if>
 </robot>

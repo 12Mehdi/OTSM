@@ -1,5 +1,8 @@
 """Ask MoveIt itself whether trajectories are collision-free (final proof).
 
+MoveIt must be running (./run.sh) with the SAME obstacles loaded as when the
+paths were planned. This checks robot vs. obstacles AND robot vs. itself.
+
 Usage:
     python3 verify_moveit.py <file.json> [<file.json> ...]
     python3 verify_moveit.py src/my_code/results/<run>/*_path_*.json   # optimizer picks
@@ -33,6 +36,22 @@ def poses_from_file(d, step):
         n = max(1, int(np.ceil(np.abs(b - a).max() / step)))
         out += [a + (b - a) * s for s in np.linspace(0, 1, n + 1)[1:]]
     return np.array(out)
+
+
+def describe(obstacles):
+    """Short text of the boxes: name@position(size), rounded to mm.
+    The workcell (table, cylinders, wall) is left out: it is the same in every scene."""
+    from my_code.scenes.scenes import WORKCELL_NAMES
+
+    parts = []
+    for o in sorted(obstacles, key=lambda o: o["id"]):
+        if o["id"] in WORKCELL_NAMES:
+            continue
+        pos = np.round(o["pose"]["position"], 3)
+        for prim in o["primitives"]:
+            p = pos + np.round(prim["pose"]["position"], 3)
+            parts.append(f"{o['id']}@{np.round(p, 3).tolist()}{prim['dimensions']}")
+    return ", ".join(parts)
 
 
 def thin_out(q, step):
@@ -72,10 +91,31 @@ def main():
             else {(c.contact_body_1, c.contact_body_2) for c in r.contacts}
         )
 
+    from my_code.OMPL_planning.path_io import get_obstacles
+
+    from my_code.scenes.scenes import WORKCELL_NAMES
+
+    scene = get_obstacles() or []
+    missing = WORKCELL_NAMES - {o["id"] for o in scene}
+    if missing:
+        print(
+            f"  !! Workcell not (fully) loaded in MoveIt, missing: {', '.join(sorted(missing))}"
+        )
+        print("     Run: python3 src/my_code/scenes/scene_loader.py workcell\n")
+    print("Boxes in MoveIt now:", describe(scene) or "NONE")
+    if not describe(scene):
+        print("  !! No boxes loaded -> MoveIt only sees table/cylinders/wall.")
+        print("     Load the scene you planned with first (e.g. stage_a).\n")
+
     all_ok = True
     for f in args.files:
         with open(f) as fh:
             d = json.load(fh)
+        saved = d.get("obstacles")
+        if saved is not None and describe(saved) != describe(scene):
+            print(
+                f"  !! {os.path.basename(f)} was planned with: {describe(saved) or 'NONE'}"
+            )
         names = d.get("joint_names") or [f"j{i}" for i in range(1, 7)]
         q = poses_from_file(d, args.step)
         idx = thin_out(q, args.step)

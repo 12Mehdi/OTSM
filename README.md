@@ -32,10 +32,18 @@ Then reload it:
 source ~/.bashrc
 ```
 
-### Launching simulation environment
+### Launching simulation
 ```bash
-cd ROS2_BA
-./run.sh
+cd OTSM
+./run.sh gazebo
+```
+
+### Create Virtual Environement (New Terminal)
+```bash
+python3 -m venv --system-site-packages ~/OTSM_venv
+source ~/OTSM_venv/bin/activate
+python -m pip install pymoo "numpy<2"
+pip install ompl
 ```
 
 ### Adding obstacles
@@ -63,13 +71,7 @@ python3 src/my_code/b_splines/bspline_traj.py latest --safe $URDF $LIMITS
 python3 src/my_code/b_splines/plot_traj.py latest --deg
 ```
 
-### Optimization (New Terminal)
-* **Create Virtual Environement:**
-```bash
-python3 -m venv --system-site-packages ~/nsga_venv
-source ~/nsga_venv/bin/activate
-python -m pip install pymoo "numpy<2"
-```
+### Optimization
 
 * **Run a whole batch:**
 ```bash
@@ -78,7 +80,7 @@ python3 src/my_code/run_batch.py $URDF $LIMITS latest --pop 20 --gen 20 --kind p
 
 ### Play the trajectory
 ```bash
-python3 src/my_code/play.py
+python3 src/my_code/play.py --gazebo
 ```
 
 ### Tests
@@ -94,7 +96,7 @@ python3 src/my_code/Constraints/test_constraints.py $URDF $LIMITS "$(traj)"
   ```
 * **Energy:**
   ```bash
-  python3 src/my_code/Objective_Functions/test_f2.py ~/ROS2_BA/src/frcobot_ros2/fairino_description/urdf/fairino5_v6.urdf "$(traj)"
+  python3 src/my_code/Objective_Functions/test_f2.py $URDF "$(traj)"
   ```
 * **Jerk:**
   ```bash
