@@ -39,7 +39,6 @@ def generate_launch_description():
     # Gazebo finds meshes written as package://<name>/... in the parent of each share folder.
     resource_path = ":".join(
         [
-            os.path.join(gz_pkg, "models"),
             os.path.dirname(get_package_share_directory("fairino_description")),
             os.path.dirname(get_package_share_directory("schnuck_fr_description")),
         ]
@@ -114,7 +113,7 @@ def generate_launch_description():
         .to_moveit_configs()
     )
     # send the robot pose to RViz 30x per second (MoveIt default: 4) -> smooth motion in RViz
-    moveit.planning_scene_monitor["publish_planning_scene_hz"] = 60.0
+    moveit.planning_scene_monitor["publish_planning_scene_hz"] = 30.0
     show = IfCondition(LaunchConfiguration("rviz"))
     move_group = Node(
         package="moveit_ros_move_group",
