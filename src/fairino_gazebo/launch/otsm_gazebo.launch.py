@@ -113,7 +113,7 @@ def generate_launch_description():
         .to_moveit_configs()
     )
     # send the robot pose to RViz 30x per second (MoveIt default: 4) -> smooth motion in RViz
-    moveit.planning_scene_monitor["publish_planning_scene_hz"] = 30.0
+    moveit.planning_scene_monitor["publish_planning_scene_hz"] = 60.0
     show = IfCondition(LaunchConfiguration("rviz"))
     move_group = Node(
         package="moveit_ros_move_group",

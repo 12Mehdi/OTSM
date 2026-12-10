@@ -27,7 +27,12 @@ FRAME = "table_surface"
 # Where "table_surface" is in the Gazebo world: the robot base sits at (0, 0, 1.354)
 # (see world_to_base in the robot xacro), and table_surface is (0, 0.6, -0.354) from the base.
 TABLE_SURFACE_IN_GAZEBO = (0.0, 0.6, 1.0)
-BOX_COLOR = (0.25, 0.45, 0.75, 0.6)  # green, for scene boxes without their own color
+BOX_COLOR = (
+    0.25,
+    0.45,
+    0.75,
+    0.6,
+)  # steel blue, 60% solid, for scene boxes without their own color
 
 # ---------- Gazebo (optional: only if Gazebo is running) ----------
 
