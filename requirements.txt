@@ -1,0 +1,31 @@
+# Python packages for src/otsm, installed with pip into a venv that can see the
+# system / ROS Python packages:
+#
+#   python3 -m venv --system-site-packages ~/OTSM_venv
+#   source ~/OTSM_venv/bin/activate
+#   pip install -r requirements.txt
+#
+# Tested on Ubuntu 24.04 + ROS 2 Jazzy (Python 3.12).
+#
+# Come from apt, NOT from pip (see README):
+#   rclpy, pinocchio 4.1.0, coal 3.0.3      ros-jazzy-desktop, ros-jazzy-pinocchio
+#   scipy 1.11.4, matplotlib 3.6.3, PyYAML 6.0.1   python3-scipy, python3-matplotlib, python3-yaml
+
+# numpy 2 is not compatible with the ROS Jazzy packages. The system numpy 1.26.4
+# already satisfies this, so pip installs nothing for it.
+numpy==1.26.4
+
+# direct dependencies
+pymoo==0.6.2          # NSGA-II
+ompl==2.0.3           # path planning (Python bindings)
+
+# installed together with pymoo (pinned for an identical environment)
+about-time==4.2.1
+alive-progress==3.3.0
+autograd==1.9.1
+cffi==2.1.1
+cma==4.6.0
+graphemeu==0.7.2
+moocore==0.3.2
+platformdirs==4.14.10
+pycparser==3.12

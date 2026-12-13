@@ -8,6 +8,5 @@ log/
 __pycache__/
 *.pyc
 
-/src/my_code/OMPL_traj
-/src/my_code/b_splines_traj
-src/my_code/results/
+# generated paths, trajectories and results (archive the ones used in the thesis)
+/data/

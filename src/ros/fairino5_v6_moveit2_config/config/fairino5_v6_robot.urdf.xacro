@@ -1,0 +1,118 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="fairino5_v6_robot">
+    <xacro:arg name="initial_positions_file" default="initial_positions.yaml" />
+    <xacro:arg name="prefix" default=""/>
+    <!-- true only when started from Gazebo (fairino_gazebo/launch/otsm_gazebo.launch.py) -->
+    <xacro:arg name="sim_gazebo" default="false"/>
+    <xacro:arg name="gazebo_controllers" default=""/>
+
+    <xacro:include filename="$(find fairino_description)/urdf/fairino5_v6.urdf" />
+    <xacro:include filename="fairino5_v6_robot.ros2_control.xacro" />
+    <xacro:if value="$(arg sim_gazebo)">
+        <xacro:fairino5_v6_robot_ros2_control name="FakeSystem" initial_positions_file="$(arg initial_positions_file)"
+                                              plugin="gz_ros2_control/GazeboSimSystem"/>
+    </xacro:if>
+    <xacro:unless value="$(arg sim_gazebo)">
+        <xacro:fairino5_v6_robot_ros2_control name="FakeSystem" initial_positions_file="$(arg initial_positions_file)"/>
+    </xacro:unless>
+
+    <xacro:include filename="$(find schnuck_fr_description)/urdf/schnuck_gripper_hardware.xacro"/>
+    <xacro:gripper parent="$(arg prefix)wrist3_link"/>
+
+    <!-- ===== TCP (tool centre point) = tip of the gripper fingers =====
+         Measured from schnuck_collision.stl: fingertips are 0.157 m from gripper_base_link
+         (= 0.262 m from the wrist3_link frame, 0.163 m past the flange face). -->
+    <link name="tcp"/>
+    <joint name="gripper_to_tcp" type="fixed">
+        <parent link="gripper_base_link"/>
+        <child link="tcp"/>
+        <origin xyz="0 0 0.157" rpy="0 0 0"/>
+    </joint>
+
+    <!-- ===== Payload: always carried, part of the robot =====
+         A box clamped between the fingertips. The gripper mesh is frozen OPEN with a 5 cm gap
+         between the fingertips, so the box is 5 cm thick to fill that gap exactly.
+         16 x 5 x 12 cm, 5 kg. The top 3 cm sit between the fingers, the rest hangs below.
+         Change the numbers here only; inertia is computed automatically (solid box). -->
+    <xacro:property name="load_mass" value="3.0"/>
+    <xacro:property name="load_x" value="0.16"/>   <!-- width            -->
+    <xacro:property name="load_y" value="0.05"/>   <!-- thickness = gap between the fingertips -->
+    <xacro:property name="load_z" value="0.12"/>   <!-- height           -->
+    <xacro:property name="load_grip_depth" value="0.03"/>  <!-- how far it reaches up between the fingers -->
+
+    <link name="payload">
+        <inertial>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <mass value="${load_mass}"/>
+            <inertia ixx="${load_mass/12*(load_y**2 + load_z**2)}" ixy="0" ixz="0"
+                     iyy="${load_mass/12*(load_x**2 + load_z**2)}" iyz="0"
+                     izz="${load_mass/12*(load_x**2 + load_y**2)}"/>
+        </inertial>
+        <visual>
+            <geometry><box size="${load_x} ${load_y} ${load_z}"/></geometry>
+            <material name="payload_orange"><color rgba="0.95 0.55 0.1 1"/></material>
+        </visual>
+        <collision>
+            <geometry><box size="${load_x} ${load_y} ${load_z}"/></geometry>
+        </collision>
+    </link>
+    <joint name="tcp_to_payload" type="fixed">
+        <parent link="tcp"/>
+        <child link="payload"/>
+        <origin xyz="0 0 ${load_z/2 - load_grip_depth}" rpy="0 0 0"/>
+    </joint>
+    <!-- ===== Table, cylinders and back wall are NOT part of the robot anymore =====
+         They are obstacles in MoveIt's scene, defined in otsm/scenes/scenes.py (WORKCELL)
+         and loaded automatically by run.sh. Only the frame "table_surface" stays here,
+         because the scenes are measured from it, plus the cylinder the robot stands on.
+
+         Table surface is 0.354 m below the robot base = cylinder (0.353) + gap (0.001). -->
+    <link name="table_surface"/>
+
+    <joint name="base_to_table_surface" type="fixed">
+        <parent link="base_link"/>
+        <child link="table_surface"/>
+        <origin xyz="0 0.6 -0.354" rpy="0 0 0"/>
+    </joint>
+
+    <!-- ===== zylinder_base: the cylinder the robot stands on (part of the robot) =====
+         Its collision shape is 2.2 cm shorter at the bottom: MoveIt pads every robot part by 1 cm
+         (default_robot_padding), so the full cylinder would "touch" the table. Looks unchanged. -->
+    <xacro:property name="cyl_radius" value="0.150"/>
+    <xacro:property name="cyl_length" value="0.353"/>
+    <xacro:property name="cyl_gap" value="0.001"/>
+    <xacro:property name="cyl_cut" value="0.022"/>
+    <link name="zylinder_base">
+        <visual>
+            <geometry><cylinder radius="${cyl_radius}" length="${cyl_length}"/></geometry>
+            <material name="cylinder_gray"><color rgba="0.55 0.55 0.58 1"/></material>
+        </visual>
+        <collision>
+            <origin xyz="0 0 ${cyl_cut/2}" rpy="0 0 0"/>
+            <geometry><cylinder radius="${cyl_radius}" length="${cyl_length - cyl_cut}"/></geometry>
+        </collision>
+    </link>
+    <joint name="table_surface_to_zylinder_base" type="fixed">
+        <parent link="table_surface"/>
+        <child link="zylinder_base"/>
+        <origin xyz="0 -0.6 ${cyl_length/2 + cyl_gap}" rpy="0 0 0"/>
+    </joint>
+
+    <!-- ===== Gazebo only =====
+         Bolt the robot to the world so it doesn't fall over, with the table's bottom on the floor
+         (table centre is 0.854 m below the base, half the table height is 0.5 m -> 1.354 m).
+         Then load the plugin that lets ros2_control move the simulated joints. -->
+    <xacro:if value="$(arg sim_gazebo)">
+        <link name="world"/>
+        <joint name="world_to_base" type="fixed">
+            <parent link="world"/>
+            <child link="base_link"/>
+            <origin xyz="0 0 1.354" rpy="0 0 0"/>
+        </joint>
+        <gazebo>
+            <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+                <parameters>$(arg gazebo_controllers)</parameters>
+            </plugin>
+        </gazebo>
+    </xacro:if>
+</robot>
