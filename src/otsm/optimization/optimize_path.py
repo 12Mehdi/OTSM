@@ -13,6 +13,10 @@ Usage (from the repository root, after `source env.sh`):
     ... --kind positive --seed 2     # other energy variant / random start
     ... --path <path>.json           # where the obstacles are read from (see below)
     ... --no-collision               # skip the collision check
+    ... --margin 0.02                # collision safety gap [m] (default as planner)
+    ... --sbx-eta 20 --pm-eta 15     # NSGA-II operators (see --help)
+
+All defaults come from config.py.
 
 The starting timing is the one in the trajectory file. Each interval may vary
 between --low and --high times its starting value.
@@ -39,13 +43,16 @@ import matplotlib.pyplot as plt
 import numpy as np
 from pymoo.algorithms.moo.nsga2 import NSGA2
 from pymoo.core.problem import ElementwiseProblem
+from pymoo.operators.crossover.sbx import SBX
+from pymoo.operators.mutation.pm import PM
 from pymoo.optimize import minimize
 
-from otsm.constraints.collision import CollisionChecker
+from otsm import config
+from otsm.constraints.collision import add_collision_arguments, make_checker
 from otsm.constraints.limits import load_limits
 from otsm.evaluation.evaluate import NAMES, Evaluator
 from otsm.objectives.f2_energy import Robot
-from otsm.planning.path_io import PATHS_DIR, RESULTS_DIR, load_path
+from otsm.planning.path_io import PATHS_DIR, RESULTS_DIR, load_path, run_metadata
 from otsm.scenes.scenes import WORKCELL_NAMES
 from otsm.trajectory.bspline import export_trajectory, load_trajectory
 
@@ -89,12 +96,115 @@ def find_path_file(trajectory, meta):
     return guess if os.path.isfile(guess) else None
 
 
-def make_collision_checker(urdf, path_file):
+def add_optimizer_arguments(parser):
+    """Add the options shared by optimize_path.py and optimize_batch.py.
+
+    All defaults come from config.py.
+
+    Args:
+        parser: argparse.ArgumentParser.
+    """
+    parser.add_argument(
+        "--kind", default=config.ENERGY_KIND, choices=config.ENERGY_KINDS
+    )
+    parser.add_argument(
+        "--mu", type=float, default=config.MOTOR_EFFICIENCY, help="motor efficiency"
+    )
+    parser.add_argument(
+        "--pop", type=int, default=config.POP_SIZE, help="candidates per generation"
+    )
+    parser.add_argument(
+        "--gen", type=int, default=config.N_GEN, help="number of generations"
+    )
+    parser.add_argument("--seed", type=int, default=config.SEED)
+    parser.add_argument(
+        "--low", type=float, default=config.LOW, help="min = low * start dts"
+    )
+    parser.add_argument(
+        "--high", type=float, default=config.HIGH, help="max = high * start dts"
+    )
+    parser.add_argument(
+        "--dt", type=float, default=config.SAMPLE_DT, help="sampling step [s]"
+    )
+    operators = parser.add_argument_group("NSGA-II operators")
+    for option, value, text in (
+        ("--sbx-prob", config.SBX_PROB, "crossover probability per mating"),
+        ("--sbx-eta", config.SBX_ETA, "crossover distribution index"),
+        ("--sbx-prob-var", config.SBX_PROB_VAR, "probability a variable is crossed"),
+        ("--sbx-prob-exch", config.SBX_PROB_EXCH, "probability of exchange"),
+        ("--sbx-prob-bin", config.SBX_PROB_BIN, "probability of binomial exchange"),
+        ("--pm-prob", config.PM_PROB, "mutation probability per individual"),
+        ("--pm-eta", config.PM_ETA, "mutation distribution index"),
+        ("--pm-prob-var", config.PM_PROB_VAR, "mutation probability per variable"),
+    ):
+        operators.add_argument(option, type=float, default=value, help=text)
+    operators.add_argument(
+        "--keep-duplicates",
+        action="store_true",
+        default=not config.ELIMINATE_DUPLICATES,
+        help="do not drop duplicate candidates",
+    )
+    add_collision_arguments(parser)
+    parser.add_argument(
+        "--no-collision", action="store_true", help="skip the collision check"
+    )
+    parser.add_argument("--out", default=None, help="output folder")
+
+
+def operator_settings(settings):
+    """The NSGA-II operator settings from the command-line options.
+
+    Args:
+        settings: Dict of the options (vars(args)), see add_optimizer_arguments.
+
+    Returns:
+        dict: Keyword arguments for optimize(): sbx, pm (dicts of operator
+        parameters) and eliminate_duplicates.
+    """
+    return {
+        "sbx": {
+            "prob": settings["sbx_prob"],
+            "eta": settings["sbx_eta"],
+            "prob_var": settings["sbx_prob_var"],
+            "prob_exch": settings["sbx_prob_exch"],
+            "prob_bin": settings["sbx_prob_bin"],
+        },
+        "pm": {
+            "prob": settings["pm_prob"],
+            "eta": settings["pm_eta"],
+            "prob_var": settings["pm_prob_var"],
+        },
+        "eliminate_duplicates": not settings["keep_duplicates"],
+    }
+
+
+def collision_checker(urdf, obstacles, settings):
+    """CollisionChecker with the collision options of the command line.
+
+    Args:
+        urdf: Robot URDF.
+        obstacles: Obstacle dicts as saved in path files.
+        settings: Dict with collision_step, margin, no_self_collision.
+
+    Returns:
+        CollisionChecker (same settings as the planner by default).
+    """
+    return make_checker(
+        urdf,
+        obstacles,
+        step=settings["collision_step"],
+        margin=settings["margin"],
+        self_collision=not settings["no_self_collision"],
+    )
+
+
+def make_collision_checker(urdf, path_file, settings):
     """CollisionChecker with the obstacles saved in a path file.
 
     Args:
         urdf: Robot URDF.
         path_file: Path .json file with an "obstacles" list.
+        settings: Dict with the collision options (see collision_checker).
 
     Returns:
         CollisionChecker. Exits with a message if the path file has no
@@ -106,7 +216,7 @@ def make_collision_checker(urdf, path_file):
             f"{path_file} has no obstacle list. "
             "Plan again with plan_paths.py or use --no-collision."
         )
-    checker = CollisionChecker(urdf, obstacles)
+    checker = collision_checker(urdf, obstacles, settings)
     boxes = [n for n in checker.obstacle_names if n not in WORKCELL_NAMES]
     print(f"collision check: workcell + {boxes or 'no boxes'} from {path_file}")
     return checker
@@ -131,7 +241,19 @@ def initial_population(start, lower, upper, size, seed):
     return X
 
 
-def optimize(evaluator, start, lower, upper, pop, gen, seed, verbose=False):
+def optimize(
+    evaluator,
+    start,
+    lower,
+    upper,
+    pop,
+    gen,
+    seed,
+    sbx=None,
+    pm=None,
+    eliminate_duplicates=config.ELIMINATE_DUPLICATES,
+    verbose=False,
+):
     """Run NSGA-II on the time intervals.
 
     Args:
@@ -141,6 +263,11 @@ def optimize(evaluator, start, lower, upper, pop, gen, seed, verbose=False):
         pop: Population size.
         gen: Number of generations.
         seed: Random seed (initial population and NSGA-II).
+        sbx: Simulated binary crossover parameters (prob, eta, prob_var,
+            prob_exch, prob_bin); None = the config.py defaults (SBX_*).
+        pm: Polynomial mutation parameters (prob, eta, prob_var); None = the
+            config.py defaults (PM_*).
+        eliminate_duplicates: Drop duplicate candidates in each generation.
         verbose: Print pymoo's progress table.
 
     Returns:
@@ -148,8 +275,22 @@ def optimize(evaluator, start, lower, upper, pop, gen, seed, verbose=False):
         of the final non-dominated feasible solutions; res.X is None if no
         feasible solution was found.
     """
+    if sbx is None:
+        sbx = dict(
+            prob=config.SBX_PROB,
+            eta=config.SBX_ETA,
+            prob_var=config.SBX_PROB_VAR,
+            prob_exch=config.SBX_PROB_EXCH,
+            prob_bin=config.SBX_PROB_BIN,
+        )
+    if pm is None:
+        pm = dict(prob=config.PM_PROB, eta=config.PM_ETA, prob_var=config.PM_PROB_VAR)
     algorithm = NSGA2(
-        pop_size=pop, sampling=initial_population(start, lower, upper, pop, seed)
+        pop_size=pop,
+        sampling=initial_population(start, lower, upper, pop, seed),
+        crossover=SBX(**sbx),
+        mutation=PM(**pm),
+        eliminate_duplicates=eliminate_duplicates,
     )
     return minimize(
         TimingProblem(evaluator, lower, upper),
@@ -160,14 +301,15 @@ def optimize(evaluator, start, lower, upper, pop, gen, seed, verbose=False):
     )
 
 
-def pick_solutions(F):
+def pick_solutions(F, weights=config.COMPROMISE_WEIGHTS):
     """Pick four example solutions from a front.
 
     The best in each objective, and the one closest to the ideal point (all
-    objectives scaled to 0..1).
+    objectives scaled to 0..1, then multiplied by `weights`).
 
     Args:
         F: Objective values, shape (m, 3).
+        weights: Weights of (time, energy, jerk) for the compromise pick.
 
     Returns:
         dict: {"fastest", "lowest_energy", "lowest_jerk", "compromise": row index in F}.
@@ -180,7 +322,9 @@ def pick_solutions(F):
         "lowest_energy": int(np.argmin(F[:, 1])),
         "lowest_jerk": int(np.argmin(F[:, 2])),
         "compromise": int(
-            np.argmin(np.linalg.norm((F - F.min(axis=0)) / span, axis=1))
+            np.argmin(
+                np.linalg.norm((F - F.min(axis=0)) / span * np.asarray(weights), axis=1)
+            )
         ),
     }
 
@@ -268,23 +412,12 @@ def main():
     parser.add_argument("urdf")
     parser.add_argument("limits")
     parser.add_argument("trajectory")
-    parser.add_argument("--kind", default="bus", choices=["bus", "positive", "abs"])
-    parser.add_argument("--mu", type=float, default=0.85)
-    parser.add_argument("--pop", type=int, default=60, help="candidates per generation")
-    parser.add_argument("--gen", type=int, default=100, help="number of generations")
-    parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--low", type=float, default=0.5, help="min = low * start dts")
-    parser.add_argument(
-        "--high", type=float, default=3.0, help="max = high * start dts"
-    )
-    parser.add_argument("--out", default=None, help="output folder")
     parser.add_argument(
         "--path", default=None, help="OMPL path file with the obstacles"
     )
-    parser.add_argument(
-        "--no-collision", action="store_true", help="skip collision check"
-    )
+    add_optimizer_arguments(parser)
     args = parser.parse_args()
+    settings = vars(args)
 
     meta = load_trajectory(args.trajectory)["meta"]
     waypoints, degree = meta["waypoints"], meta["degree"]
@@ -303,7 +436,7 @@ def main():
                 "Give it with --path data/paths/<batch>/path_XXX.json, "
                 "or use --no-collision."
             )
-        collision = make_collision_checker(args.urdf, path_file)
+        collision = make_collision_checker(args.urdf, path_file, settings)
     evaluator = Evaluator(
         robot,
         load_limits(robot, args.limits),
@@ -311,6 +444,7 @@ def main():
         degree,
         args.kind,
         args.mu,
+        dt=args.dt,
         collision=collision,
     )
     F_start, G_start = evaluator(start)
@@ -324,7 +458,15 @@ def main():
     )
 
     res = optimize(
-        evaluator, start, lower, upper, args.pop, args.gen, args.seed, verbose=True
+        evaluator,
+        start,
+        lower,
+        upper,
+        args.pop,
+        args.gen,
+        args.seed,
+        **operator_settings(settings),
+        verbose=True,
     )
     if res.X is None:
         raise SystemExit(
@@ -332,7 +474,7 @@ def main():
             "--high, or another path (this one may pass too close to an obstacle)."
         )
 
-    # Atleast_2d: pymoo returns 1-D arrays when the front has a single solution.
+    # pymoo returns 1-D arrays when the front has a single solution.
     X, F, G = np.atleast_2d(res.X), np.atleast_2d(res.F), np.atleast_2d(res.G)
     order = np.argsort(F[:, 0])  # sort the front by time
     X, F, G = X[order], F[order], G[order]
@@ -365,7 +507,7 @@ def main():
             waypoints,
             X[i],
             degree,
-            meta["sample_dt"],
+            args.dt,
             meta["joint_names"],
             meta.get("start"),
             meta.get("goal"),
@@ -375,7 +517,8 @@ def main():
     with open(os.path.join(out, "pareto.json"), "w") as f:
         json.dump(
             {
-                "settings": vars(args),
+                "settings": settings,
+                **run_metadata(),
                 "waypoints": waypoints,
                 "degree": degree,
                 "start": {"dts": start.tolist(), "F": list(F_start)},
@@ -397,9 +540,10 @@ def main():
     )
     print("\nSaved to", out)
     # Solutions at a bound suggest the bounds (--low/--high) are too tight.
-    on_edge = (np.isclose(X, lower, rtol=0.01) | np.isclose(X, upper, rtol=0.01)).any(
-        axis=1
-    )
+    tolerance = config.BOUND_TOLERANCE
+    on_edge = (
+        np.isclose(X, lower, rtol=tolerance) | np.isclose(X, upper, rtol=tolerance)
+    ).any(axis=1)
     print(f"{on_edge.sum()} of {len(X)} solutions have an interval at --low or --high")
     subprocess.Popen(["xdg-open", os.path.join(out, "pareto.png")])
 

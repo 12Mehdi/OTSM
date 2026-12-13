@@ -10,6 +10,7 @@ guaranteed to be the fastest feasible timing.
 
 import numpy as np
 
+from otsm import config
 from otsm.trajectory.bspline import build_trajectory, knot_times, sample
 
 
@@ -38,13 +39,26 @@ def interval_factors(samples, knots, limits):
     return factors
 
 
-def adjust_timings(waypoints, dts, limits, degree=5, iterations=100, step=0.5):
+def adjust_timings(
+    waypoints,
+    dts,
+    limits,
+    degree=config.SPLINE_DEGREE,
+    iterations=config.START_ITERATIONS,
+    step=config.START_STEP,
+    runaway_factor=config.START_RUNAWAY_FACTOR,
+    safety_factor=config.START_SAFETY_FACTOR,
+    min_scale=config.START_MIN_SCALE,
+    max_scale=config.START_MAX_SCALE,
+):
     """Return new dts that keep the speed and acceleration limits.
 
     Each round changes all intervals a bit and rebuilds the spline. After every
     round, the timing is also stretched uniformly so that it is within the
     limits; the shortest such timing is returned. The search stops early if it
-    runs away (total time > 3x the best safe timing).
+    runs away (total time > runaway_factor x the best safe timing).
+
+    All defaults come from config.py (START_*).
 
     Args:
         waypoints: Joint waypoints [rad], shape (n_segments + 1, 6).
@@ -55,6 +69,12 @@ def adjust_timings(waypoints, dts, limits, degree=5, iterations=100, step=0.5):
         step: Exponent of the per-segment update dts *= factor**step
             (0.5 = move half way, in log scale, towards the factor; damps
             oscillations because the segments influence each other).
+        runaway_factor: Stop when the total time exceeds this multiple of the
+            best safe timing found so far.
+        safety_factor: Extra stretch of every safe timing (1.001 = 0.1 %
+            margin against rounding).
+        min_scale, max_scale: Each interval stays within
+            [min_scale, max_scale] x its initial value.
 
     Returns:
         ndarray (n_segments,): The shortest limit-keeping timing found [s].
@@ -67,15 +87,17 @@ def adjust_timings(waypoints, dts, limits, degree=5, iterations=100, step=0.5):
         # Safety stop: if the search drifts to far longer times than the best
         # safe timing found so far, it has run away (some intervals grow while
         # others shrink). Sampling such long times would also fill the memory.
-        if best is not None and knots[-1] > 3.0 * best.sum():
+        if best is not None and knots[-1] > runaway_factor * best.sum():
             break
         samples = sample(build_trajectory(waypoints, dts, degree), knots[-1])
         factors = interval_factors(samples, knots, limits)
         # Uniform stretch by the worst factor makes this timing feasible
-        # (all limits scale together); 0.1 % margin against rounding.
-        safe = dts * factors.max() * 1.001
+        # (all limits scale together), plus a small margin against rounding.
+        safe = dts * factors.max() * safety_factor
         if best is None or safe.sum() < best.sum():
             best = safe
-        # Keep every interval between 0.2x and 5x of its starting value.
-        dts = np.clip(dts * factors**step, 0.2 * dts_initial, 5.0 * dts_initial)
+        # Keep every interval within [min_scale, max_scale] x its starting value.
+        dts = np.clip(
+            dts * factors**step, min_scale * dts_initial, max_scale * dts_initial
+        )
     return best

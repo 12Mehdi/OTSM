@@ -1,19 +1,25 @@
 """Save and load planned geometric paths as self-contained JSON files.
 
 Role in the pipeline: the file format between step 1 (planning/plan_paths.py)
-and the later steps; it also defines where all generated data lives
-(data/paths, data/trajectories, data/results).
+and the later steps. It also defines where all generated data lives
+(data/paths, data/trajectories, data/results) and the run metadata (git
+commit, package versions, config) that every result file stores.
 
 One file per planned path. Each file stores everything needed to reproduce
 and describe the experiment later: waypoints, start/goal, planner settings,
-the obstacles in the planning scene at planning time, and the code version.
+the obstacles in the planning scene at planning time, the seed, and the code
+version.
 """
 
 import glob
+import importlib.metadata
 import json
 import os
+import platform
 import subprocess
 from datetime import datetime
+
+from otsm import config
 
 # Generated data lives outside the code, in <repository>/data/ (git-ignored).
 REPO_DIR = os.path.normpath(
@@ -22,9 +28,8 @@ REPO_DIR = os.path.normpath(
 DATA_DIR = os.path.join(REPO_DIR, "data")
 PATHS_DIR = os.path.join(DATA_DIR, "paths")  # plan_paths.py writes here
 TRAJ_DIR = os.path.join(DATA_DIR, "trajectories")  # bspline.py writes here
-RESULTS_DIR = os.path.join(
-    DATA_DIR, "results"
-)  # optimize_batch/optimize_path write here
+# optimize_batch.py and optimize_path.py write here
+RESULTS_DIR = os.path.join(DATA_DIR, "results")
 
 FORMAT_VERSION = 1
 
@@ -65,8 +70,13 @@ def batch_files(folder):
     return files
 
 
-def _git_commit():
-    """Commit hash of the code that produced the path (None if not in a git repo)."""
+def git_commit():
+    """Commit hash of the code that is running.
+
+    Returns:
+        str or None: The hash, with "-dirty" appended if there are uncommitted
+        changes; None if the code is not in a git repository.
+    """
     try:
         out = subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -86,6 +96,37 @@ def _git_commit():
         return None
 
 
+def _version(package):
+    """Installed version of a package, or None if it is unknown."""
+    try:
+        return importlib.metadata.version(package)
+    except importlib.metadata.PackageNotFoundError:
+        # apt/ROS packages may have no pip metadata; ask the module itself
+        try:
+            return getattr(importlib.import_module(package), "__version__", None)
+        except ImportError:
+            return None
+
+
+def run_metadata():
+    """What a result was made with, stored in every result file.
+
+    Returns:
+        dict: "git_commit" (see git_commit()), "versions" (Python and the
+        main packages) and "config" (config.snapshot(): all defaults,
+        including the internal ones without a command-line option).
+    """
+    packages = ("numpy", "scipy", "pymoo", "ompl", "pinocchio", "coal")
+    return {
+        "git_commit": git_commit(),
+        "versions": {
+            "python": platform.python_version(),
+            **{name: _version(name) for name in packages},
+        },
+        "config": config.snapshot(),
+    }
+
+
 def save_path(
     waypoints,
     start,
@@ -101,6 +142,8 @@ def save_path(
     folder=PATHS_DIR,
     filename=None,
     note="",
+    seed=None,
+    settings=None,
 ):
     """Write one planned path to a JSON file.
 
@@ -116,6 +159,8 @@ def save_path(
         folder: Output folder (created if missing).
         filename: File name; default <timestamp>_<start>_to_<goal>.json.
         note: Free text.
+        seed: Random seed of the planning run.
+        settings: Planner settings used for this run (dict).
 
     Returns:
         str: Path of the written file.
@@ -125,8 +170,10 @@ def save_path(
     data = {
         "format_version": FORMAT_VERSION,
         "created": now.isoformat(timespec="seconds"),
-        "git_commit": _git_commit(),
         "note": note,
+        "seed": seed,
+        "settings": settings,
+        **run_metadata(),
         "units": "rad",
         "joint_names": list(joint_names),
         "group": group,

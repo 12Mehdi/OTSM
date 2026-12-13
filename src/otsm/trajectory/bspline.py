@@ -31,10 +31,9 @@ from datetime import datetime
 import numpy as np
 from scipy.interpolate import make_interp_spline
 
+from otsm import config
 from otsm.planning.path_io import TRAJ_DIR, batch_files, find_batch, load_path
 
-DEFAULT_DEGREE = 5
-DEFAULT_DT = 0.002  # sampling step [s], also used by the optimizer
 FORMAT_VERSION = 1
 DEFAULT_OUT_DIR = TRAJ_DIR
 
@@ -98,7 +97,7 @@ def n_end_conditions(degree):
     return total // 2
 
 
-def build_trajectory(waypoints, dts, degree=DEFAULT_DEGREE):
+def build_trajectory(waypoints, dts, degree=config.SPLINE_DEGREE):
     """Interpolating spline q(t) for all joints at once.
 
     Args:
@@ -129,7 +128,7 @@ def build_trajectory(waypoints, dts, degree=DEFAULT_DEGREE):
     )
 
 
-def sample(traj, total_time, dt=DEFAULT_DT):
+def sample(traj, total_time, dt=config.SAMPLE_DT):
     """Evaluate position, velocity, acceleration and jerk on a uniform time grid.
 
     The values come from the spline's exact derivatives (no numerical
@@ -159,8 +158,8 @@ def export_trajectory(
     out_file,
     waypoints,
     dts,
-    degree=DEFAULT_DEGREE,
-    dt=DEFAULT_DT,
+    degree=config.SPLINE_DEGREE,
+    dt=config.SAMPLE_DT,
     joint_names=None,
     start=None,
     goal=None,
@@ -255,11 +254,11 @@ def main():
     parser.add_argument(
         "--degree",
         type=int,
-        default=DEFAULT_DEGREE,
-        help=f"spline degree (default {DEFAULT_DEGREE})",
+        default=config.SPLINE_DEGREE,
+        help=f"spline degree (default {config.SPLINE_DEGREE})",
     )
     parser.add_argument(
-        "--dt", type=float, default=DEFAULT_DT, help="sampling step [s]"
+        "--dt", type=float, default=config.SAMPLE_DT, help="sampling step [s]"
     )
     parser.add_argument(
         "--out", default=None, help="output .json file (or folder for a batch)"
@@ -317,10 +316,9 @@ def main():
         if limits is None:
             dts = [args.dts[0]] * (len(waypoints) - 1)
         else:
-            # Start from 1 s per segment; adjust_timings rescales it.
-            dts = adjust_timings(
-                waypoints, np.ones(len(waypoints) - 1), limits, args.degree
-            )
+            # Start from START_DT per segment; adjust_timings rescales it.
+            first_guess = np.full(len(waypoints) - 1, config.START_DT)
+            dts = adjust_timings(waypoints, first_guess, limits, args.degree)
         out = os.path.join(
             out_dir,
             os.path.splitext(os.path.basename(path_file))[0]

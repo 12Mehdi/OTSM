@@ -5,7 +5,7 @@
 #   source ~/OTSM_venv/bin/activate
 #   pip install -r requirements.txt
 #
-# Tested on Ubuntu 24.04 + ROS 2 Jazzy (Python 3.12).
+# Tested on Ubuntu 24.04 + ROS 2 Jazzy (Python 3.12, see .python-version).
 #
 # Come from apt, NOT from pip (see README):
 #   rclpy, pinocchio 4.1.0, coal 3.0.3      ros-jazzy-desktop, ros-jazzy-pinocchio

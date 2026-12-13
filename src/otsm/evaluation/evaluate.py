@@ -12,12 +12,13 @@ G = 24 limit values + 1 collision value, g <= 0 -> kept
 
 import numpy as np
 
+from otsm import config
 from otsm.constraints.limits import NAMES as LIMIT_NAMES
 from otsm.constraints.limits import constraint_values
 from otsm.objectives.f1_time import time_cost
 from otsm.objectives.f2_energy import energy_cost
 from otsm.objectives.f3_jerk import jerk_cost
-from otsm.trajectory.bspline import DEFAULT_DT, build_trajectory, sample
+from otsm.trajectory.bspline import build_trajectory, sample
 
 NAMES = LIMIT_NAMES + ["collision"]  # order of G
 
@@ -46,10 +47,10 @@ class Evaluator:
         robot,
         limits,
         waypoints,
-        degree=5,
-        kind="bus",
-        mu=0.85,
-        dt=DEFAULT_DT,
+        degree=config.SPLINE_DEGREE,
+        kind=config.ENERGY_KIND,
+        mu=config.MOTOR_EFFICIENCY,
+        dt=config.SAMPLE_DT,
         collision=None,
     ):
         self.robot = robot

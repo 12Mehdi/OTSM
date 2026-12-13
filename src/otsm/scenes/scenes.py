@@ -4,6 +4,10 @@ Role in the pipeline: the single source of the obstacles. The planner
 (planning/plan_paths.py) builds its collision scene from them and saves them
 in every path file; scenes/scene_loader.py shows them in RViz and Gazebo.
 
+The scenes are test cases defined by the author (box sizes and positions
+chosen, not measured); more will be added to test the pipeline. The workcell
+models the lab setup around the robot.
+
 All positions in meters, relative to the frame "table_surface" (the middle of
 the table top). Objects are not rotated.
 

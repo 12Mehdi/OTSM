@@ -40,6 +40,7 @@ OTSM/
 │   └── results/              Optimization results and figures
 └── src/
     ├── otsm/                 Python package with all thesis code (import root: src/)
+    │   ├── config.py            All default settings (model, timing, collision, NSGA-II, planner)
     │   ├── planning/
     │   │   ├── plan_paths.py        Plan N different collision-free paths with OMPL (several at once, --seed)
     │   │   ├── poses.py             Named joint-space poses (home, pick, place)
@@ -84,7 +85,7 @@ OTSM/
 | Ubuntu | 24.04 LTS |
 | ROS 2 | Jazzy |
 | Gazebo | Harmonic (gz sim 8) |
-| Python | 3.12 (system) |
+| Python | 3.12 (system; recorded in `.python-version`, `env.sh` warns on a mismatch) |
 | numpy | 1.26.4 (system; must be < 2) |
 | scipy / matplotlib / PyYAML | 1.11.4 / 3.6.3 / 6.0.1 (system) |
 | Pinocchio / coal | 4.1.0 / 3.0.3 (ROS packages) |
@@ -198,8 +199,13 @@ play.py ──► RViz preview / Gazebo execution
 
 ## Reproducing the results
 
+> **Settings.** Every default value lives in `src/otsm/config.py`; the command-line
+> options override it for one run. Every result file (path files, `batch.json`,
+> `pareto.json`) stores the settings used (`settings`), a full copy of the config
+> (`config`), the git commit (`git_commit`) and the package versions (`versions`).
+>
 > **Note on reproducibility.** All steps are repeatable with a fixed `--seed`.
-> `plan_paths.py` prints its seed and saves it in every path file (field `note`),
+> `plan_paths.py` prints its seed and saves it in every path file (field `seed`),
 > together with the git commit of the code that produced it. With the same seed
 > and settings, it plans the same paths. The exception is a try that only just
 > finishes within `--time`: on a slower machine it can time out. To be completely
@@ -223,7 +229,9 @@ Useful options:
 - `--attempts`: tries per path, combined into one shorter path.
 - `--jobs`: CPU cores; `jobs // attempts` paths are planned at once.
 - `--time`: planning time per try.
-- `--margin`: safety gap in metres.
+- `--margin`: safety gap in meters (default 1 cm; the optimizer uses the same).
+- `--collision-step`: max joint motion between two collision checks, in rad.
+- `--no-self-collision`: do not check the robot against itself.
 - `--min-diff`: minimum difference between paths, in rad.
 - `--seed`: random seed; the same seed gives the same paths.
 
@@ -249,7 +257,11 @@ Output, in `data/results/<time>_<batch>_<kind>_seed<seed>/`:
   selected trajectories.
 
 Repeat with `--kind positive` and `--kind abs` to compare the energy models.
-Use `--no-collision` to turn the collision constraint off.
+Use `--no-collision` to turn the collision constraint off. The collision check
+uses the same options and defaults as the planner (`--margin`, `--collision-step`,
+`--no-self-collision`). The NSGA-II operators can be changed with `--sbx-*`,
+`--pm-*` and `--keep-duplicates` (defaults: pymoo's own, written out in
+`config.py`); see `--help`.
 
 Single-path variant (takes a trajectory from step 2):
 

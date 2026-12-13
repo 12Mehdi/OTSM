@@ -12,6 +12,8 @@ and a constant motor efficiency `mu` converts mechanical to electrical energy.
 
 import numpy as np
 
+from otsm import config
+
 # numpy >= 2.0 has np.trapezoid; older versions only have np.trapz.
 _integrate = getattr(np, "trapezoid", None) or np.trapz
 
@@ -70,8 +72,8 @@ def joint_torques(robot, samples):
 def energy_cost(
     robot,
     samples,
-    mu=0.85,
-    kind="bus",
+    mu=config.MOTOR_EFFICIENCY,
+    kind=config.ENERGY_KIND,
     fric_coulomb=None,
     fric_viscous=None,
     J_reflected=None,

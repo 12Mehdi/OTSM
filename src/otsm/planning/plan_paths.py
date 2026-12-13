@@ -12,8 +12,11 @@ Usage (from the repository root, after `source env.sh`):
                                      # jobs // attempts paths at the same time
     ... --seed 42                    # repeatable run (same seed -> same paths)
     ... --margin 0.02                # safety gap to everything [m] (default 0.01)
+    ... --no-self-collision          # do not check the robot against itself
     ... --planner RRTstar --time 10  # other OMPL planner / more time per path
     ... --urdf <file>                # default: $URDF
+
+All defaults come from config.py.
 
 Output (read by trajectory/bspline.py and optimization/optimize_batch.py):
     data/paths/<time>_<start>_to_<goal>_batch/path_001.json, path_002.json, ...
@@ -40,7 +43,8 @@ from datetime import datetime
 
 import numpy as np
 
-from otsm.constraints.collision import CollisionChecker, default_srdf
+from otsm import config
+from otsm.constraints.collision import add_collision_arguments, make_checker
 from otsm.constraints.limits import JOINTS as ARM
 from otsm.planning.path_io import PATHS_DIR, save_path
 from otsm.planning.poses import POSES
@@ -93,7 +97,7 @@ def get_current_joints(joint_names=ARM, timeout_sec=5.0):
     return [result[n] for n in joint_names]
 
 
-def resample(path, n=50):
+def resample(path, n=config.RESAMPLE_POINTS):
     """Points spread evenly along a path (distance measured in joint space).
 
     Args:
@@ -169,7 +173,7 @@ def to_array(path):
     )
 
 
-def combine(paths, motion_ok, near=3):
+def combine(paths, motion_ok, near=config.COMBINE_NEAR):
     """Hybridize: join several paths into one shorter path.
 
     All waypoints of all paths become points of one road map. Roads are
@@ -247,8 +251,9 @@ class Planner:
     `ss` (SimpleSetup) and `si` (SpaceInformation) follow OMPL's naming.
 
     Args:
-        cfg: Settings dict built in main() (urdf, scene, step, margin, srdf,
-            planner, time, no_simplify).
+        cfg: Settings dict built in main() (urdf, scene, collision_step,
+            margin, self_collision, planner, time, no_simplify,
+            simplify_rounds, combine_near).
         seed: Seed for OMPL's random number generator.
     """
 
@@ -263,12 +268,12 @@ class Planner:
         self.og = og
         self.cfg = cfg
         self.obstacles = scene_obstacles(cfg["scene"])
-        self.checker = CollisionChecker(
+        self.checker = make_checker(
             cfg["urdf"],
             self.obstacles,
-            step=cfg["step"],
+            step=cfg["collision_step"],
             margin=cfg["margin"],
-            srdf=cfg["srdf"],
+            self_collision=cfg["self_collision"],
         )
         model = self.model = self.checker.model
 
@@ -286,7 +291,7 @@ class Planner:
         # OMPL checks motions every (fraction * size of the joint space); this
         # fraction makes that spacing `step` rad, the same as collision.g().
         self.si.setStateValidityCheckingResolution(
-            cfg["step"] / self.space.getMaximumExtent()
+            cfg["collision_step"] / self.space.getMaximumExtent()
         )
         self.si.setup()  # (SimpleSetup.setup() needs start/goal first)
         self.simplifier = og.PathSimplifier(self.si)
@@ -310,7 +315,7 @@ class Planner:
     def shorten(self, path_points):
         """Cut corners and drop detours while staying collision-free.
 
-        Uses OMPL's strongest simplification, a few rounds.
+        Uses OMPL's strongest simplification, cfg["simplify_rounds"] rounds.
 
         Args:
             path_points: Waypoints [rad], shape (k, 6).
@@ -323,7 +328,7 @@ class Planner:
         path = self.og.PathGeometric(self.si)
         for q in path_points:
             path.append(self.state(q))
-        for _ in range(3):
+        for _ in range(self.cfg["simplify_rounds"]):
             self.simplifier.simplifyMax(path)
         return to_array(path)
 
@@ -389,7 +394,7 @@ def combine_tries(job):
     """
     cfg, seed, found = job
     planner = Planner(cfg, seed)
-    return planner.shorten(combine(found, planner.motion_ok))
+    return planner.shorten(combine(found, planner.motion_ok, cfg["combine_near"]))
 
 
 def main(argv=None):
@@ -409,27 +414,34 @@ def main(argv=None):
         help="name from poses.py (default: current pose of the robot, needs ROS)",
     )
     parser.add_argument(
-        "--n", type=int, default=10, help="number of different paths wanted"
+        "--n",
+        type=int,
+        default=config.N_PATHS,
+        help="number of different paths wanted",
     )
     parser.add_argument(
         "--tries",
         type=int,
         default=None,
-        help="max paths to plan before giving up (default 3 * n)",
+        help=f"max planning rounds before giving up "
+        f"(default {config.TRIES_PER_PATH} * n)",
     )
     parser.add_argument(
-        "--time", type=float, default=10.0, help="planning time per try [s]"
+        "--time",
+        type=float,
+        default=config.PLAN_TIME,
+        help="planning time per try [s]",
     )
     parser.add_argument(
         "--min-diff",
         type=float,
-        default=0.05,
+        default=config.MIN_PATH_DIFF,
         help="paths closer than this [rad] count as the same",
     )
     parser.add_argument(
         "--attempts",
         type=int,
-        default=1,
+        default=config.ATTEMPTS,
         help="tries per path; their best parts are combined (hybridize)",
     )
     parser.add_argument(
@@ -440,21 +452,10 @@ def main(argv=None):
     )
     parser.add_argument(
         "--planner",
-        default="RRTConnect",
+        default=config.PLANNER,
         help="OMPL planner, e.g. RRTConnect, RRTstar, PRM",
     )
-    parser.add_argument(
-        "--step",
-        type=float,
-        default=0.01,
-        help="max joint motion [rad] between two collision checks",
-    )
-    parser.add_argument(
-        "--margin",
-        type=float,
-        default=0.01,
-        help="keep at least this distance [m] to everything (safety gap)",
-    )
+    add_collision_arguments(parser)
     parser.add_argument(
         "--no-simplify", action="store_true", help="keep the raw planner path"
     )
@@ -480,10 +481,6 @@ def main(argv=None):
             sys.exit(f"Unknown pose: {name} - available: {', '.join(POSES)}")
     if args.scene not in SCENES:
         sys.exit(f"Unknown scene: {args.scene} - available: {', '.join(SCENES)}")
-    srdf = default_srdf(args.urdf)
-    if srdf is None:
-        sys.exit("SRDF not found (needed for robot-vs-itself checks).")
-
     from ompl import geometric as og
 
     if not hasattr(og, args.planner):
@@ -499,14 +496,19 @@ def main(argv=None):
     cfg = dict(
         urdf=os.path.abspath(args.urdf),
         scene=args.scene,
-        step=args.step,
+        collision_step=args.collision_step,
         margin=args.margin,
-        srdf=srdf,
+        self_collision=not args.no_self_collision,
         planner=args.planner,
         time=args.time,
         no_simplify=args.no_simplify,
+        simplify_rounds=config.SIMPLIFY_ROUNDS,
+        combine_near=config.COMBINE_NEAR,
     )
-    main_planner = Planner(cfg, seed)  # for the start/goal checks
+    try:
+        main_planner = Planner(cfg, seed)  # for the start/goal checks
+    except FileNotFoundError as error:
+        sys.exit(str(error))
     if main_planner.model.nq != 6:
         sys.exit(f"Expected 6 joints in the URDF, found {main_planner.model.nq}")
 
@@ -526,7 +528,20 @@ def main(argv=None):
         if np.any(q < model.lowerPositionLimit) or np.any(q > model.upperPositionLimit):
             sys.exit(f"Pose '{name}' is outside the joint limits")
 
-    tries = args.tries or 3 * args.n
+    tries = args.tries or config.TRIES_PER_PATH * args.n
+    # Everything that decides the result, stored in every path file.
+    run_settings = dict(
+        cfg,
+        scene=args.scene,
+        start=start_name,
+        goal=args.goal,
+        n=args.n,
+        tries=tries,
+        attempts=args.attempts,
+        min_diff=args.min_diff,
+        max_failed_rounds=config.MAX_FAILED_ROUNDS,
+        resample_points=config.RESAMPLE_POINTS,
+    )
     folder = os.path.join(
         PATHS_DIR, f"{datetime.now():%Y%m%d_%H%M%S}_{start_name}_to_{args.goal}_batch"
     )
@@ -594,6 +609,8 @@ def main(argv=None):
             filename=f"path_{len(kept) + 1:03d}.json",
             note=f"batch path {len(kept) + 1}, scene {args.scene}, "
             f"attempts {args.attempts}, margin {args.margin} m, seed {seed}",
+            seed=seed,
+            settings=run_settings,
         )
         kept.append(waypoints)
         nearest = "-" if diff is None else f"{diff:.2f} rad"
@@ -607,9 +624,8 @@ def main(argv=None):
         )
 
     rounds = {}  # running rounds: number -> results of its tries so far
-    finished = (
-        {}
-    )  # finished rounds, waiting for their turn: number -> (found, wp) or None
+    # Finished rounds waiting for their turn: number -> (found, waypoints) or None.
+    finished = {}
     started = next_round = 0
     try:
         while True:
@@ -649,10 +665,10 @@ def main(argv=None):
                 next_round += 1
                 if outcome is None:
                     failed += 1
-                    if failed >= 5 and not kept:
+                    if failed >= config.MAX_FAILED_ROUNDS and not kept:
                         sys.exit(
-                            "Planning failed 5 times in a row. "
-                            "Is the goal reachable in this scene?"
+                            f"Planning failed {failed} times before finding any "
+                            "path. Is the goal reachable in this scene?"
                         )
                     continue
                 add_path(*outcome)

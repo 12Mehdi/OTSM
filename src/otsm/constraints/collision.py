@@ -12,9 +12,13 @@ Checked: every moving robot part (arm links, gripper, payload) against
   - the workcell from scenes/scenes.py (table, cylinders, back wall) if the
     path file doesn't contain it (e.g. older paths, planned when it was still
     in the URDF).
-Optional (give an SRDF): the robot against itself, e.g. wrist vs. upper arm.
-  Pairs listed in the SRDF as <disable_collisions> are skipped.
-  The planner uses this; the optimizer does not need it.
+Also (config.SELF_COLLISION, on by default): the robot against itself, e.g.
+  wrist vs. upper arm. Pairs listed in the SRDF as <disable_collisions> are
+  skipped.
+
+Planner and optimizer build their checker with make_checker(), so both use the
+same step, safety margin (config.COLLISION_MARGIN, 1 cm: closer counts as a
+collision) and self-collision setting.
 
 Sign convention (same as limits.py): g <= 0 -> no collision.
     g = share of the checked poses that collide (0.25 = a quarter of them)
@@ -30,13 +34,10 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
+from otsm import config
 from otsm.scenes.scenes import WORKCELL, to_obstacle
 
-try:
-    import coal
-except ImportError:  # older installs call it hppfcl
-    import hppfcl as coal
-
+import coal
 
 # The ROS packages of this repository (src/ros), next to this Python package.
 ROS_DIR = os.path.normpath(
@@ -119,6 +120,73 @@ def with_workcell(obstacles):
     return list(obstacles) + [to_obstacle(w) for w in WORKCELL if w["name"] not in have]
 
 
+def add_collision_arguments(parser):
+    """Add the shared collision options to a command-line parser.
+
+    Used by the planner and both optimizers, so the options and their
+    defaults (config.py) are the same everywhere.
+
+    Args:
+        parser: argparse.ArgumentParser. Adds args.collision_step,
+            args.margin and args.no_self_collision.
+    """
+    parser.add_argument(
+        "--collision-step",
+        "--step",
+        type=float,
+        default=config.COLLISION_STEP,
+        help="max joint motion [rad] between two collision checks",
+    )
+    parser.add_argument(
+        "--margin",
+        type=float,
+        default=config.COLLISION_MARGIN,
+        help="keep at least this distance [m] to everything (safety gap)",
+    )
+    parser.add_argument(
+        "--no-self-collision",
+        action="store_true",
+        default=not config.SELF_COLLISION,
+        help="do not check the robot against itself",
+    )
+
+
+def make_checker(
+    urdf_path,
+    obstacles,
+    step=config.COLLISION_STEP,
+    margin=config.COLLISION_MARGIN,
+    self_collision=config.SELF_COLLISION,
+):
+    """CollisionChecker with the project's SRDF found automatically.
+
+    The planner and the optimizer both build their checker here, so both use
+    the same step, margin and self-collision setting (config.py).
+
+    Args:
+        urdf_path: Robot URDF.
+        obstacles: Obstacle dicts as saved in path files.
+        step: Max joint motion [rad] between two checked poses.
+        margin: Safety distance [m].
+        self_collision: Also check robot vs. itself.
+
+    Returns:
+        CollisionChecker.
+
+    Raises:
+        FileNotFoundError: If self_collision is on and no SRDF is found.
+    """
+    srdf = None
+    if self_collision:
+        srdf = default_srdf(urdf_path)
+        if srdf is None:
+            raise FileNotFoundError(
+                "SRDF not found (needed for robot-vs-itself checks); "
+                "build the workspace or turn self-collision off."
+            )
+    return CollisionChecker(urdf_path, obstacles, step=step, margin=margin, srdf=srdf)
+
+
 def _se3(pin, pose):
     """Pose dict {"position": [x, y, z], "orientation_xyzw": [...]} -> pin.SE3."""
     x, y, z, w = pose.get("orientation_xyzw", (0.0, 0.0, 0.0, 1.0))
@@ -141,13 +209,21 @@ class CollisionChecker:
         step: Max joint motion [rad] between two checked poses (see g()).
         margin: Safety distance [m]: closer than this counts as a collision.
         srdf: SRDF path to also check robot vs. itself; None = skip.
+            make_checker() finds the SRDF automatically.
 
     Attributes:
         obstacle_names: Ids of all obstacles that are checked.
         model: pinocchio.Model of the robot.
     """
 
-    def __init__(self, urdf_path, obstacles=(), step=0.01, margin=0.0, srdf=None):
+    def __init__(
+        self,
+        urdf_path,
+        obstacles=(),
+        step=config.COLLISION_STEP,
+        margin=config.COLLISION_MARGIN,
+        srdf=None,
+    ):
         import pinocchio as pin
 
         self.pin = pin

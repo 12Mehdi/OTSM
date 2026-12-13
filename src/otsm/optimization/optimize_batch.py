@@ -10,6 +10,10 @@ Usage (from the repository root, after `source env.sh`):
     ... --pop 20 --gen 20 --jobs 4   # small test run, 4 paths at the same time
     ... --kind positive --seed 2     # other energy variant / random start
     ... --no-collision               # skip the collision check
+    ... --margin 0.02                # collision safety gap [m] (default as planner)
+    ... --sbx-eta 20 --pm-eta 15     # NSGA-II operators (see --help)
+
+All defaults come from config.py.
 
 By default (--jobs 0) all CPU cores are used, but never more than there are
 paths. "latest" means the newest *_batch folder in data/paths.
@@ -49,7 +53,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from pymoo.util.nds.non_dominated_sorting import NonDominatedSorting
 
-from otsm.constraints.collision import CollisionChecker
+from otsm import config
 from otsm.constraints.limits import load_limits
 from otsm.constraints.start_timing import adjust_timings
 from otsm.evaluation.evaluate import Evaluator
@@ -57,13 +61,22 @@ from otsm.objectives.f2_energy import Robot
 from otsm.optimization.optimize_path import (
     LABELS,
     STYLES,
+    add_optimizer_arguments,
+    collision_checker,
     draw_picks,
+    operator_settings,
     optimize,
     pick_solutions,
 )
-from otsm.planning.path_io import RESULTS_DIR, batch_files, find_batch, load_path
+from otsm.planning.path_io import (
+    RESULTS_DIR,
+    batch_files,
+    find_batch,
+    load_path,
+    run_metadata,
+)
 from otsm.scenes.scenes import WORKCELL_NAMES
-from otsm.trajectory.bspline import DEFAULT_DT, export_trajectory
+from otsm.trajectory.bspline import export_trajectory
 
 
 def load_paths(folder):
@@ -85,9 +98,10 @@ def optimize_one(job):
     """Start timing + NSGA-II for one path. Runs in its own process when --jobs > 1.
 
     Args:
-        job: Dict with the settings (urdf, limits, kind, mu, pop, gen, seed,
-            low, high, degree, collision) and the path (name, waypoints,
-            obstacles). Plain data only, so it can be sent to a worker process.
+        job: Dict with the run settings (the command-line options, see
+            add_optimizer_arguments, plus "collision") and the path (name,
+            waypoints, obstacles). Plain data only, so it can be sent to a
+            worker process.
 
     Returns:
         dict: name, n_waypoints, start_dts, start_F, start_ok, start_free,
@@ -104,7 +118,7 @@ def optimize_one(job):
         if job["collision"]:
             if job["obstacles"] is None:
                 raise ValueError("path file has no obstacle list (plan it again)")
-            collision = CollisionChecker(job["urdf"], job["obstacles"])
+            collision = collision_checker(job["urdf"], job["obstacles"], job)
         evaluator = Evaluator(
             robot,
             limits,
@@ -112,14 +126,23 @@ def optimize_one(job):
             degree,
             job["kind"],
             job["mu"],
+            dt=job["dt"],
             collision=collision,
         )
-        # Start from 1 s per segment; adjust_timings rescales it to the limits.
-        start = adjust_timings(waypoints, np.ones(len(waypoints) - 1), limits, degree)
+        # Start from START_DT per segment; adjust_timings rescales it to the limits.
+        first_guess = np.full(len(waypoints) - 1, config.START_DT)
+        start = adjust_timings(waypoints, first_guess, limits, degree)
         F0, G0 = evaluator(start)
         lower, upper = job["low"] * start, job["high"] * start
         res = optimize(
-            evaluator, start, lower, upper, job["pop"], job["gen"], job["seed"]
+            evaluator,
+            start,
+            lower,
+            upper,
+            job["pop"],
+            job["gen"],
+            job["seed"],
+            **operator_settings(job),
         )
         out.update(
             start_dts=start.tolist(),
@@ -217,45 +240,26 @@ def main():
     parser.add_argument("urdf")
     parser.add_argument("limits")
     parser.add_argument("batch", help="folder made by plan_paths.py, or 'latest'")
-    parser.add_argument("--kind", default="bus", choices=["bus", "positive", "abs"])
-    parser.add_argument("--mu", type=float, default=0.85)
-    parser.add_argument("--pop", type=int, default=60, help="candidates per generation")
-    parser.add_argument("--gen", type=int, default=100, help="number of generations")
-    parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--low", type=float, default=0.5, help="min = low * start dts")
     parser.add_argument(
-        "--high", type=float, default=3.0, help="max = high * start dts"
+        "--degree", type=int, default=config.SPLINE_DEGREE, help="B-spline degree"
     )
-    parser.add_argument("--degree", type=int, default=5, help="B-spline degree")
     parser.add_argument(
         "--jobs",
         type=int,
         default=0,
         help="paths optimized at the same time (0 = all CPU cores)",
     )
-    parser.add_argument("--out", default=None, help="output folder")
-    parser.add_argument(
-        "--no-collision", action="store_true", help="skip collision check"
-    )
+    add_optimizer_arguments(parser)
     args = parser.parse_args()
 
     folder = find_batch(args.batch)
     paths = load_paths(folder)
     print(f"{len(paths)} paths from {folder}")
+    # Everything that decides the result (not: input folder, jobs, output).
     settings = {
-        k: getattr(args, k)
-        for k in (
-            "urdf",
-            "limits",
-            "kind",
-            "mu",
-            "pop",
-            "gen",
-            "seed",
-            "low",
-            "high",
-            "degree",
-        )
+        name: value
+        for name, value in vars(args).items()
+        if name not in ("batch", "jobs", "out")
     }
     settings["collision"] = not args.no_collision
     jobs = [
@@ -357,7 +361,7 @@ def main():
             path_data["waypoints"],
             sol["dts"],
             args.degree,
-            DEFAULT_DT,
+            args.dt,
             path_data["joint_names"],
             path_data.get("start"),
             path_data.get("goal"),
@@ -368,6 +372,7 @@ def main():
         json.dump(
             {
                 "settings": settings,
+                **run_metadata(),
                 "batch_folder": folder,
                 "paths": results,
                 "front": [
