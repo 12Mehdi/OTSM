@@ -4,7 +4,7 @@ Sign convention: g <= 0 -> limit kept, g > 0 -> limit broken.
 
 Limits come from:
   position, torque ("effort")  -> the URDF
-  velocity, acceleration       -> MoveIt's joint_limits.yaml
+  velocity, acceleration       -> joint_limits.yaml
 """
 
 import numpy as np

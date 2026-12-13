@@ -82,7 +82,7 @@ WORKCELL_NAMES = {o["name"] for o in WORKCELL}
 
 
 def shape_of(obj):
-    """("box", [x, y, z]) or ("cylinder", [height, radius]) - MoveIt's order."""
+    """[x, y, z] or [height, radius] - MoveIt's order."""
     if obj.get("shape", "box") == "cylinder":
         return "cylinder", [float(obj["height"]), float(obj["radius"])]
     return "box", [float(v) for v in obj["size"]]

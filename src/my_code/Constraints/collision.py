@@ -2,12 +2,12 @@
 
 Checked: every moving robot part (arm links, gripper, payload) against
   - the fixed parts in the URDF (the cylinder under the robot),
-  - the obstacles that were in MoveIt's scene when the path was planned
+  - the obstacles that were in the scene when the path was planned
     (saved in the path file under "obstacles" by plan_paths.py), and
   - the workcell from scenes.py (table, cylinders, back wall) if the path file
     doesn't contain it (e.g. older paths, planned when it was still in the URDF).
 Optional (give an SRDF): the robot against itself, e.g. wrist vs. upper arm.
-  Pairs listed in the SRDF as <disable_collisions> are skipped, as in MoveIt.
+  Pairs listed in the SRDF as <disable_collisions> are skipped.
   The planner (plan_ompl.py) uses this; the optimizer does not need it.
 
 Sign convention (same as constraints.py): g <= 0 -> no collision.

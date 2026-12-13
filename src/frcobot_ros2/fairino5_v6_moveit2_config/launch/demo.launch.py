@@ -8,7 +8,7 @@ def generate_launch_description():
             "fairino5_v6_robot", package_name="fairino5_v6_moveit2_config"
         )
         .planning_pipelines(
-            pipelines=["ompl", "ompl_raw"],
+            pipelines=["ompl"],
             default_planning_pipeline="ompl",
         )
         .to_moveit_configs()

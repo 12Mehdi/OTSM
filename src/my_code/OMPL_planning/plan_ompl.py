@@ -23,7 +23,6 @@ Usage:
 
 Output (same format as plan_paths.py, so b-splines/run_batch work unchanged):
     OMPL_traj/<time>_<start>_to_<goal>_batch/path_001.json, path_002.json, ...
-Check the result with MoveIt afterwards if you like (verify_moveit.py).
 """
 
 import argparse
@@ -44,6 +43,35 @@ from my_code.scenes.scenes import SCENES, WORKCELL, to_obstacle
 ARM = [f"j{i}" for i in range(1, 7)]
 GROUP = "fairino5_v6_group"
 SCENE_FRAME = "table_surface"  # scenes.py positions are relative to this frame
+
+
+def get_current_joints(joint_names=ARM, timeout_sec=5.0):
+    """Listen to /joint_states once and return the current angles for
+    joint_names, in that order. Returns None if no message arrives."""
+    if not rclpy.ok():
+        rclpy.init()
+    node = rclpy.create_node("joint_state_reader")
+
+    result = {}
+
+    def cb(msg):
+        for n, p in zip(msg.name, msg.position):
+            result[n] = p
+
+    node.create_subscription(JointState, "/joint_states", cb, 10)
+
+    end_time = node.get_clock().now().nanoseconds + int(timeout_sec * 1e9)
+    while node.get_clock().now().nanoseconds < end_time:
+        rclpy.spin_once(node, timeout_sec=0.1)
+        if all(n in result for n in joint_names):
+            break
+
+    node.destroy_node()
+
+    if not all(n in result for n in joint_names):
+        print("Did not receive current joint states in time")
+        return None
+    return [result[n] for n in joint_names]
 
 
 def resample(path, n=50):

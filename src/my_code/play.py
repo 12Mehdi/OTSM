@@ -24,7 +24,7 @@ from sensor_msgs.msg import JointState
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from my_code.b_splines.bspline_traj import load_trajectory
-from my_code.OMPL_planning.plan_joint_space import get_current_joints
+from my_code.OMPL_planning.plan_ompl import get_current_joints
 
 ACTION = "/fairino5_controller/follow_joint_trajectory"
 PICKS = ["fastest", "compromise", "lowest_energy", "lowest_jerk"]

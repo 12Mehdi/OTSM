@@ -107,9 +107,7 @@ def generate_launch_description():
     # MoveIt + RViz (same settings as run.sh, but on simulation time)
     moveit = (
         MoveItConfigsBuilder("fairino5_v6_robot", package_name=MOVEIT_PKG)
-        .planning_pipelines(
-            pipelines=["ompl", "ompl_raw"], default_planning_pipeline="ompl"
-        )
+        .planning_pipelines(pipelines=["ompl"], default_planning_pipeline="ompl")
         .to_moveit_configs()
     )
     # send the robot pose to RViz 30x per second (MoveIt default: 4) -> smooth motion in RViz

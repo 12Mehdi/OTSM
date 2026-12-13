@@ -67,7 +67,7 @@ def make_collision_checker(urdf, path_file):
         obstacles = json.load(f).get("obstacles")
     if obstacles is None:
         raise SystemExit(
-            f"{path_file} has no obstacle list. Plan again with plan_paths.py "
+            f"{path_file} has no obstacle list. Plan again with plan_ompl.py or use --no-collision."
             "(MoveIt running) or use --no-collision."
         )
     checker = CollisionChecker(urdf, obstacles)

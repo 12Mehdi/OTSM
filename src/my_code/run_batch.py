@@ -5,7 +5,7 @@ Usage:
     ... --pop 20 --gen 20 --jobs 4     small test run, 4 paths at the same time
 By default (--jobs 0) all CPU cores are used, but never more than there are paths.
 
-The batch folder is made by plan_paths.py (path_001.json, path_002.json, ...).
+The batch folder is made by plan_ompl.py (path_001.json, path_002.json, ...).
 "latest" means the newest *_batch folder in OMPL_traj.
 
 For every path:   start timing (just inside the speed/acceleration limits)
@@ -73,7 +73,7 @@ def find_batch(arg):
         return arg
     folders = sorted(glob.glob(os.path.join(PATHS_DIR, "*_batch")))
     if not folders:
-        raise SystemExit(f"No *_batch folder in {PATHS_DIR}. Run plan_paths.py first.")
+        raise SystemExit(f"No *_batch folder in {PATHS_DIR}. Run plan_ompl.py first.")
     return folders[-1]
 
 
@@ -212,7 +212,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("urdf")
     p.add_argument("limits")
-    p.add_argument("batch", help="folder made by plan_paths.py, or 'latest'")
+    p.add_argument("batch", help="folder made by plan_ompl  .py, or 'latest'")
     p.add_argument("--kind", default="bus", choices=["bus", "positive", "abs"])
     p.add_argument("--mu", type=float, default=0.85)
     p.add_argument("--pop", type=int, default=60, help="candidates per generation")

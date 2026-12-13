@@ -53,7 +53,7 @@ python3 src/my_code/scenes/scene_loader.py stage_...
 
 ### OMPL planning
 ```bash
-python3 src/my_code/OMPL_planning/plan_paths.py pick --n 10 --attempts 10
+python3 src/my_code/OMPL_planning/plan_ompl.py pick --n 10 --attempts 10
 ```
 
 ### Plotting OMPL planning
