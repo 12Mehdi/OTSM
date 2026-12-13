@@ -211,7 +211,6 @@ gripper:
     - TrajOptDefault
 
 fairino5_v6_group:
-  longest_valid_segment_fraction: 0.001
   projection_evaluator: joints(j1,j2)
   planner_configs:
     - APSConfigDefault

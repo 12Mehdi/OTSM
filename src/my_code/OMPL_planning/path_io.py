@@ -30,54 +30,6 @@ def _pose_to_dict(p):
     }
 
 
-def get_obstacles(timeout_sec=5.0):
-    """Ask MoveIt for the collision objects currently in the planning scene.
-    Returns a list of dicts (empty list if there are none).
-    Returns None if the scene could not be read."""
-    import rclpy  # only needed here, so the rest of this file works without ROS
-    from moveit_msgs.msg import PlanningSceneComponents
-    from moveit_msgs.srv import GetPlanningScene
-
-    if not rclpy.ok():
-        rclpy.init()
-    node = rclpy.create_node("scene_reader")
-    client = node.create_client(GetPlanningScene, "/get_planning_scene")
-    if not client.wait_for_service(timeout_sec=timeout_sec):
-        node.get_logger().error("/get_planning_scene not available")
-        node.destroy_node()
-        return None
-
-    req = GetPlanningScene.Request()
-    req.components.components = (
-        PlanningSceneComponents.WORLD_OBJECT_NAMES
-        | PlanningSceneComponents.WORLD_OBJECT_GEOMETRY
-    )
-    future = client.call_async(req)
-    rclpy.spin_until_future_complete(node, future)
-    scene = future.result().scene
-    node.destroy_node()
-
-    obstacles = []
-    for obj in scene.world.collision_objects:
-        obstacles.append(
-            {
-                "id": obj.id,
-                "frame_id": obj.header.frame_id,
-                "pose": _pose_to_dict(obj.pose),
-                "primitives": [
-                    {
-                        "type": PRIMITIVE_TYPES.get(prim.type, str(prim.type)),
-                        "dimensions": list(prim.dimensions),
-                        "pose": _pose_to_dict(pose),
-                    }
-                    for prim, pose in zip(obj.primitives, obj.primitive_poses)
-                ],
-                "num_meshes": len(obj.meshes),
-            }
-        )
-    return obstacles
-
-
 def _git_commit():
     """Commit hash of the code that produced the path (None if not in a git repo)."""
     try:

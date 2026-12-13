@@ -16,8 +16,6 @@ no other solution beats in time, energy AND jerk are kept (combined front).
 Collision check: every candidate is checked against the table, cylinders,
 back wall and the obstacle boxes saved in its path file (collision.py).
 Candidates that hit something are not kept. --no-collision turns this off.
-For the final proof, check the picked results with MoveIt itself:
-    python3 Evaluation/verify_moveit.py results/<run>/*_path_*.json
 """
 
 import os

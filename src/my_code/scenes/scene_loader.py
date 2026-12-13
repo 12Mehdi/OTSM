@@ -190,36 +190,6 @@ def add_objects(objs, wait=False):
     return ok, world
 
 
-def add_box(name, position, size, frame=FRAME, orientation=(0.0, 0.0, 0.0, 1.0)):
-    """Add (or move) one box (kept for older code)."""
-    obj = {"name": name, "position": position, "size": size}
-    co = _collision_object(obj, frame)
-    (
-        co.primitive_poses[0].orientation.x,
-        co.primitive_poses[0].orientation.y,
-        co.primitive_poses[0].orientation.z,
-        co.primitive_poses[0].orientation.w,
-    ) = orientation
-    ok = _apply([co], [_color(obj)])
-    world = _gz_world()
-    if world and frame == FRAME and tuple(orientation) == (0.0, 0.0, 0.0, 1.0):
-        _gz_add(world, obj, _gz_models(world))
-    return ok
-
-
-def remove_box(name, frame=FRAME):
-    """Remove one object by name."""
-    co = CollisionObject()
-    co.header.frame_id = frame
-    co.id = name
-    co.operation = CollisionObject.REMOVE
-    ok = _apply([co])
-    world = _gz_world()
-    if world:
-        _gz_remove(world, name, _gz_models(world))
-    return ok
-
-
 def load_workcell(wait=False):
     ok, world = add_objects(WORKCELL, wait=wait)
     where = "RViz + Gazebo" if world else "RViz"
@@ -229,13 +199,6 @@ def load_workcell(wait=False):
         else "Could not load the workcell"
     )
     return ok
-
-
-def _in_moveit():
-    """Names of the objects already in MoveIt's scene (empty set if it can't be read)."""
-    from my_code.OMPL_planning.path_io import get_obstacles
-
-    return {o["id"] for o in (get_obstacles() or [])}
 
 
 def load_scene(name, wait=False):
@@ -252,13 +215,6 @@ def load_scene(name, wait=False):
         else f"Could not load scene '{name}'"
     )
     return ok
-
-
-def clear_scene(name):
-    """Remove the boxes of this scene (the workcell stays)."""
-    for box in SCENES[name]:
-        remove_box(box["name"])
-    print(f"Cleared scene '{name}'")
 
 
 if __name__ == "__main__":
