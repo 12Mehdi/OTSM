@@ -1,11 +1,15 @@
-"""Show an exported B-spline trajectory on the robot.
+"""Show an optimized trajectory on the robot (RViz preview or Gazebo).
 
-Usage (start ./run.sh first, or for --gazebo: ros2 launch fairino_gazebo otsm_gazebo.launch.py):
-    python3 play.py                          # choose from the LATEST result (menu)
-    python3 play.py compromise               # fastest / lowest_energy / lowest_jerk / compromise
-    python3 play.py compromise --run <folder>   # from another results folder
-    python3 play.py <trajectory.json>        # any trajectory file
-    ... --gazebo                             # move the SIMULATED robot (default: RViz preview)
+Role in the pipeline: step 4. Plays a trajectory exported by step 3, either as
+an RViz animation or executed by the simulated controller in Gazebo.
+
+Usage (from the repository root, after `source env.sh`):
+    ./run.sh                         # first: RViz + MoveIt (or ./run.sh gazebo)
+    python3 src/otsm/play.py                     # menu with the latest result
+    python3 src/otsm/play.py compromise          # or fastest, lowest_energy, ...
+    python3 src/otsm/play.py <trajectory>.json   # any trajectory file
+    ... --run <folder>               # another results folder (default: latest)
+    ... --gazebo                     # move the simulated robot (default: RViz preview)
 """
 
 import argparse
@@ -24,29 +28,43 @@ from sensor_msgs.msg import JointState
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from otsm.planning.path_io import RESULTS_DIR
-from otsm.trajectory.bspline import load_trajectory
 from otsm.planning.plan_paths import get_current_joints
+from otsm.trajectory.bspline import load_trajectory
 
 ACTION = "/fairino5_controller/follow_joint_trajectory"
 PICKS = ["fastest", "compromise", "lowest_energy", "lowest_jerk"]
-START_TOLERANCE = 0.01  # rad
+# Max joint error [rad] allowed between the robot and the trajectory start.
+START_TOLERANCE = 0.01
 
 
 def latest_run():
-    """Newest folder in results/ (names start with the date and time)."""
+    """Newest folder in data/results (names start with the date and time).
+
+    Returns:
+        str: Folder path. Exits with a message if there is none.
+    """
     runs = sorted(
         d for d in glob.glob(os.path.join(RESULTS_DIR, "*")) if os.path.isdir(d)
     )
     if not runs:
         sys.exit(
-            f"No results in {RESULTS_DIR}. Run optimize_batch.py or optimize_path.py first."
+            f"No results in {RESULTS_DIR}. "
+            "Run optimize_batch.py or optimize_path.py first."
         )
     return runs[-1]
 
 
 def pick_files(run):
-    """{pick name: file} in a results folder.
-    optimize_batch.py saves <pick>_path_XXX.json, optimize_path.py saves <pick>.json."""
+    """The exported pick trajectories of a results folder.
+
+    optimize_batch.py saves <pick>_path_XXX.json, optimize_path.py saves <pick>.json.
+
+    Args:
+        run: Results folder.
+
+    Returns:
+        dict: {pick name: file}. Exits if there are none.
+    """
     found = {}
     for name in PICKS:
         files = glob.glob(os.path.join(run, f"{name}_path_*.json")) + glob.glob(
@@ -60,18 +78,36 @@ def pick_files(run):
 
 
 def scores(run):
-    """{pick name: (time, energy, jerk)} from batch.json / pareto.json, if there."""
+    """Objective values of the picks, for the menu.
+
+    Args:
+        run: Results folder.
+
+    Returns:
+        dict: {pick name: (time, energy, jerk)} from batch.json or
+        pareto.json; empty if neither exists.
+    """
     for summary, key in (("batch.json", "front"), ("pareto.json", "F")):
-        f = os.path.join(run, summary)
-        if os.path.isfile(f):
-            with open(f) as fh:
-                d = json.load(fh)
-            rows = [r["F"] if isinstance(r, dict) else r for r in d[key]]
-            return {name: rows[i] for name, i in d["picks"].items()}
+        summary_file = os.path.join(run, summary)
+        if os.path.isfile(summary_file):
+            with open(summary_file) as f:
+                data = json.load(f)
+            # Batch.json: front = list of dicts with "F"; pareto.json: F = list of rows.
+            rows = [r["F"] if isinstance(r, dict) else r for r in data[key]]
+            return {name: rows[i] for name, i in data["picks"].items()}
     return {}
 
 
 def choose(run, wanted=None):
+    """Choose the trajectory file to play.
+
+    Args:
+        run: Results folder.
+        wanted: Pick name, or None to ask with a menu.
+
+    Returns:
+        str: Trajectory file. Exits on an invalid choice.
+    """
     files = pick_files(run)
     print(f"Results folder: {os.path.basename(run)}")
     if wanted:
@@ -82,9 +118,10 @@ def choose(run, wanted=None):
     F = scores(run)
     print(f"     {'':14s}{'time[s]':>9s}{'energy[J]':>11s}{'jerk':>9s}")
     for i, name in enumerate(names, 1):
-        t, e, j = F.get(name, (float("nan"),) * 3)
+        time_s, energy, jerk = F.get(name, (float("nan"),) * 3)
         print(
-            f"  {i}  {name:14s}{t:9.2f}{e:11.2f}{j:9.3f}   {os.path.basename(files[name])}"
+            f"  {i}  {name:14s}{time_s:9.2f}{energy:11.2f}{jerk:9.3f}   "
+            f"{os.path.basename(files[name])}"
         )
     answer = input(f"Which one? [1-{len(names)}]: ").strip()
     if answer in names:
@@ -94,26 +131,45 @@ def choose(run, wanted=None):
     return files[names[int(answer) - 1]]
 
 
-def to_message(s, every=0.02):
-    """JSON trajectory -> ROS JointTrajectory with one point about every 0.02 s."""
-    step = max(1, int(round(every / s["meta"]["sample_dt"])))
-    last = len(s["t"]) - 1
+def to_message(samples, every=0.02):
+    """Trajectory (load_trajectory dict) -> ROS JointTrajectory.
+
+    The 2 ms samples are thinned to one point about every `every` seconds;
+    the controller interpolates between points, and a full-rate message would
+    be needlessly large.
+
+    Args:
+        samples: Dict from bspline.load_trajectory().
+        every: Approximate time between message points [s].
+
+    Returns:
+        trajectory_msgs/JointTrajectory with positions, velocities and
+        accelerations.
+    """
+    step = max(1, int(round(every / samples["meta"]["sample_dt"])))
+    last = len(samples["t"]) - 1
     indices = list(range(0, last, step)) + [last]  # always keep the end point
     msg = JointTrajectory()
-    msg.joint_names = list(s["meta"]["joint_names"])
+    msg.joint_names = list(samples["meta"]["joint_names"])
     for k in indices:
-        p = JointTrajectoryPoint()
-        p.positions = s["q"][k].tolist()
-        p.velocities = s["qd"][k].tolist()
-        p.accelerations = s["qdd"][k].tolist()
-        ns = int(round(float(s["t"][k]) * 1e9))
-        p.time_from_start = Duration(sec=ns // 10**9, nanosec=ns % 10**9)
-        msg.points.append(p)
+        point = JointTrajectoryPoint()
+        point.positions = samples["q"][k].tolist()
+        point.velocities = samples["qd"][k].tolist()
+        point.accelerations = samples["qdd"][k].tolist()
+        # Integer nanoseconds, so sec/nanosec are exact.
+        ns = int(round(float(samples["t"][k]) * 1e9))
+        point.time_from_start = Duration(sec=ns // 10**9, nanosec=ns % 10**9)
+        msg.points.append(point)
     return msg
 
 
 def preview(node, traj):
-    """Animate in RViz. The robot itself does not move."""
+    """Animate the trajectory in RViz; the robot itself does not move.
+
+    Args:
+        node: rclpy node used to publish.
+        traj: JointTrajectory from to_message().
+    """
     pub = node.create_publisher(DisplayTrajectory, "/display_planned_path", 10)
     for _ in range(50):  # wait up to 5 s for RViz
         if pub.get_subscription_count() > 0:
@@ -126,7 +182,7 @@ def preview(node, traj):
     msg.trajectory_start.joint_state = JointState(
         name=traj.joint_names, position=traj.points[0].positions
     )
-    msg.trajectory_start.is_diff = True
+    msg.trajectory_start.is_diff = True  # only the arm joints are given
     msg.trajectory.append(RobotTrajectory(joint_trajectory=traj))
     pub.publish(msg)
     for _ in range(10):
@@ -135,8 +191,16 @@ def preview(node, traj):
 
 
 def execute(node, traj):
-    """Send the trajectory to the controller of the simulated robot."""
-    for _ in range(20):
+    """Send the trajectory to the controller of the simulated robot.
+
+    Refuses to run if the simulation is not running or the robot is not at
+    the trajectory's start (the controller would jump to it).
+
+    Args:
+        node: rclpy node used for the action client.
+        traj: JointTrajectory from to_message().
+    """
+    for _ in range(20):  # let the node discover the other nodes (~2 s)
         rclpy.spin_once(node, timeout_sec=0.1)
     if node.count_publishers("/clock") == 0:
         sys.exit("No /clock found, so the simulation seems not to run. Stopped.")
@@ -164,14 +228,15 @@ def execute(node, traj):
     print("Moving...")
     result = handle.get_result_async()
     rclpy.spin_until_future_complete(node, result)
-    r = result.result().result
-    if r.error_code == FollowJointTrajectory.Result.SUCCESSFUL:
+    outcome = result.result().result
+    if outcome.error_code == FollowJointTrajectory.Result.SUCCESSFUL:
         print("Done.")
     else:
-        print("Failed:", r.error_code, r.error_string)
+        print("Failed:", outcome.error_code, outcome.error_string)
 
 
 def main():
+    """Command-line entry point (see the module docstring)."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "file",

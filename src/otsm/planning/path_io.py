@@ -1,4 +1,8 @@
-"""Save and load raw geometric paths (waypoints) as self-contained JSON files.
+"""Save and load planned geometric paths as self-contained JSON files.
+
+Role in the pipeline: the file format between step 1 (planning/plan_paths.py)
+and the later steps; it also defines where all generated data lives
+(data/paths, data/trajectories, data/results).
 
 One file per planned path. Each file stores everything needed to reproduce
 and describe the experiment later: waypoints, start/goal, planner settings,
@@ -18,14 +22,25 @@ REPO_DIR = os.path.normpath(
 DATA_DIR = os.path.join(REPO_DIR, "data")
 PATHS_DIR = os.path.join(DATA_DIR, "paths")  # plan_paths.py writes here
 TRAJ_DIR = os.path.join(DATA_DIR, "trajectories")  # bspline.py writes here
-RESULTS_DIR = os.path.join(DATA_DIR, "results")  # optimize_batch/optimize_path write here
+RESULTS_DIR = os.path.join(
+    DATA_DIR, "results"
+)  # optimize_batch/optimize_path write here
 
 FORMAT_VERSION = 1
 
 
 def find_batch(arg, base=PATHS_DIR):
-    """Folder or file given on the command line. "latest" = newest *_batch folder in base
-    (the names start with date and time, so the last one sorted is the newest)."""
+    """Resolve a command-line folder/file argument.
+
+    Args:
+        arg: A path, or "latest" for the newest *_batch folder in `base`
+            (the names start with date and time, so the last one sorted is
+            the newest).
+        base: Folder searched for "latest".
+
+    Returns:
+        str: `arg` unchanged, or the newest batch folder.
+    """
     if arg != "latest":
         return arg
     folders = sorted(glob.glob(os.path.join(base, "*_batch")))
@@ -35,7 +50,15 @@ def find_batch(arg, base=PATHS_DIR):
 
 
 def batch_files(folder):
-    """The path_*.json files of a batch folder, in order."""
+    """The path files of a batch folder.
+
+    Args:
+        folder: Batch folder (or trajectory folder: same file names).
+
+    Returns:
+        list of str: The path_*.json files, sorted by name (= path number).
+        Exits with a message if there are none.
+    """
     files = sorted(glob.glob(os.path.join(folder, "path_*.json")))
     if not files:
         raise SystemExit(f"No path_*.json files in {folder}")
@@ -79,8 +102,24 @@ def save_path(
     filename=None,
     note="",
 ):
-    """Write one planned path to folder/filename (default name:
-    <timestamp>_<start>_to_<goal>.json) and return the file path."""
+    """Write one planned path to a JSON file.
+
+    Args:
+        waypoints: Joint angles [rad], shape (k, 6).
+        start, goal: Start and goal joint angles [rad], (6,).
+        goal_name: Name of the goal pose (poses.py).
+        joint_names: Joint names, in the order of the waypoint columns.
+        pipeline, planner_id, group: Planner description (metadata).
+        start_name: Name of the start pose ("current" = read from ROS).
+        obstacles: Obstacle dicts (scenes.to_obstacle format) of the scene the
+            path was planned in; the optimizer re-checks collisions with them.
+        folder: Output folder (created if missing).
+        filename: File name; default <timestamp>_<start>_to_<goal>.json.
+        note: Free text.
+
+    Returns:
+        str: Path of the written file.
+    """
     os.makedirs(folder, exist_ok=True)
     now = datetime.now()
     data = {
@@ -107,7 +146,17 @@ def save_path(
 
 
 def load_path(path):
-    """Read a saved path file. Returns the dict exactly as saved."""
+    """Read a saved path file.
+
+    Args:
+        path: Path .json file written by save_path().
+
+    Returns:
+        dict: The data exactly as saved (see save_path for the keys).
+
+    Raises:
+        ValueError: If the file has another format_version.
+    """
     with open(path) as f:
         data = json.load(f)
     if data.get("format_version") != FORMAT_VERSION:

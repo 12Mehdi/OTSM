@@ -1,4 +1,7 @@
-"""Named goal poses for the FR5 (joints j1..j6).
+"""Named start and goal poses for the FR5 (joints j1..j6) [rad].
+
+Role in the pipeline: the poses that planning/plan_paths.py plans between
+(given by name on its command line).
 
 Add a new pose by adding a line to POSES:
     "name": [j1, j2, j3, j4, j5, j6],
@@ -9,7 +12,14 @@ import math
 
 
 def deg(angles):
-    """Convert a list of angles from degrees to radians."""
+    """Convert angles from degrees to radians.
+
+    Args:
+        angles: Angles [deg].
+
+    Returns:
+        list of float: Angles [rad].
+    """
     return [math.radians(a) for a in angles]
 
 

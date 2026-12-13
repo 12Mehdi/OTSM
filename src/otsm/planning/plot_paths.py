@@ -1,11 +1,14 @@
-"""Plot the joint angles of a saved path, one subplot per joint.
+"""Plot the joint angles of a planned (untimed) path, one subplot per joint.
 
-Usage:
-    python3 plot_paths.py paths/<file>.json            # x-axis = path length
-    python3 plot_paths.py paths/<file>.json --index    # x-axis = waypoint number
-    python3 plot_paths.py paths/<file>.json --deg      # angles in degrees
-    python3 plot_paths.py data/paths/<batch folder>     # one PNG per path in the batch
-    python3 plot_paths.py latest                       # newest batch folder
+Role in the pipeline: inspection of the output of step 1
+(planning/plan_paths.py).
+
+Usage (from the repository root, after `source env.sh`):
+    python3 src/otsm/planning/plot_paths.py data/paths/<batch>/path_001.json
+    python3 src/otsm/planning/plot_paths.py data/paths/<batch>   # every path
+    python3 src/otsm/planning/plot_paths.py latest               # newest batch
+    ... --index                      # x-axis = waypoint number (default: path length)
+    ... --deg                        # angles in degrees
 
 Saves a PNG next to each JSON file. A single file also opens a window.
 """
@@ -20,34 +23,52 @@ from otsm.planning.path_io import batch_files, find_batch, load_path
 
 
 def path_length_axis(waypoints):
-    """Cumulative joint-space distance at each waypoint (s = 0 at the start)."""
-    s = [0.0]
+    """Cumulative joint-space (Euclidean) distance at each waypoint.
+
+    Args:
+        waypoints: Joint angles [rad], shape (k, 6).
+
+    Returns:
+        list of float (k,): Path length s [rad] at each waypoint, s = 0 at the start.
+    """
+    lengths = [0.0]
     for a, b in zip(waypoints[:-1], waypoints[1:]):
-        s.append(s[-1] + math.dist(a, b))
-    return s
+        lengths.append(lengths[-1] + math.dist(a, b))
+    return lengths
 
 
 def plot_one(file, args, show):
+    """Plot one path file and save the figure as <file>.png.
+
+    Args:
+        file: Path .json file.
+        args: Parsed command line (uses args.deg and args.index).
+        show: Also open a window.
+    """
     data = load_path(file)
-    wps = data["waypoints"]
+    waypoints = data["waypoints"]
     names = data["joint_names"]
     goal = data["goal"]["joints"]
-    conv = math.degrees if args.deg else (lambda v: v)
+    to_unit = math.degrees if args.deg else (lambda v: v)
     unit = "deg" if args.deg else "rad"
 
     if args.index:
-        x = list(range(len(wps)))
+        x = list(range(len(waypoints)))
         xlabel = "waypoint number"
     else:
-        x = path_length_axis(wps)
+        x = path_length_axis(waypoints)
         xlabel = "joint-space path length s [rad]"
 
     fig, axes = plt.subplots(len(names), 1, sharex=True, figsize=(8, 1.8 * len(names)))
     for j, (ax, name) in enumerate(zip(axes, names)):
-        y = [conv(w[j]) for w in wps]
+        y = [to_unit(w[j]) for w in waypoints]
         ax.plot(x, y, "-o", color="tab:blue", markersize=5, label="waypoints")
         ax.axhline(
-            conv(goal[j]), color="tab:gray", linestyle="--", linewidth=1, label="goal"
+            to_unit(goal[j]),
+            color="tab:gray",
+            linestyle="--",
+            linewidth=1,
+            label="goal",
         )
         ax.set_ylabel(f"{name} [{unit}]")
         ax.grid(True, alpha=0.3)
@@ -69,12 +90,13 @@ def plot_one(file, args, show):
     if show:
         try:
             plt.show()
-        except Exception:
+        except Exception:  # no display (e.g. over SSH): the PNG is enough
             pass
     plt.close(fig)
 
 
 def main():
+    """Command-line entry point (see the module docstring)."""
     parser = argparse.ArgumentParser()
     parser.add_argument("file", help="saved path (.json), batch folder, or 'latest'")
     parser.add_argument("--index", action="store_true", help="x-axis = waypoint number")
@@ -83,8 +105,10 @@ def main():
 
     target = find_batch(args.file)
     if os.path.isdir(target):
-        for f in batch_files(target):
-            plot_one(f, args, show=False)  # no window: that would be one per path
+        for path_file in batch_files(target):
+            plot_one(
+                path_file, args, show=False
+            )  # no window: that would be one per path
     else:
         plot_one(target, args, show=True)
 

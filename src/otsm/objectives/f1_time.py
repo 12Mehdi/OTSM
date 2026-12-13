@@ -1,12 +1,23 @@
-"""f1 - Total motion time [s].
+"""Objective f1: total motion time [s].
 
-Decision variables: dts = segment durations between the fixed OMPL waypoints.
-f1 is simply their sum (the duration of the whole trajectory).
+Role in the pipeline: first of the three objectives computed by
+evaluation/evaluate.py for every candidate timing.
+
+The decision variables of the optimization are the segment durations `dts`
+between consecutive OMPL waypoints. f1 is simply their sum, i.e. the duration
+of the whole trajectory.
 """
 
 import numpy as np
 
 
 def time_cost(dts):
-    """dts: array-like of segment durations [s]. Returns total time [s]."""
+    """Total motion time.
+
+    Args:
+        dts: Segment durations [s], array-like of shape (n_segments,).
+
+    Returns:
+        float: Sum of the durations [s].
+    """
     return float(np.sum(dts))

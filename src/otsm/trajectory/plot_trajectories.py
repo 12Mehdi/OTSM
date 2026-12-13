@@ -1,16 +1,18 @@
-"""Plot an exported trajectory (made by bspline.py) per joint.
+"""Plot an exported (timed) trajectory made by trajectory/bspline.py, per joint.
 
-Usage:
-    python3 plot_trajectories.py <file>.json
-    python3 plot_trajectories.py <file>.json --deg
-    python3 plot_trajectories.py data/trajectories/<batch name>    # every trajectory in the folder
-    python3 plot_trajectories.py latest                         # newest batch folder
+Role in the pipeline: inspection of the output of step 2 (and of the
+trajectories exported by step 3).
 
---deg:    show angles in degrees.
-Plots position (with the waypoints), velocity, acceleration and jerk:
-one row per joint, one column per quantity. Saves a PNG in data/trajectories/
-(for a folder: next to each JSON file), named after the JSON file, so plots of different trajectories do not overwrite
-each other.
+Usage (from the repository root, after `source env.sh`):
+    python3 src/otsm/trajectory/plot_trajectories.py <trajectory>.json
+    python3 src/otsm/trajectory/plot_trajectories.py data/trajectories/<batch>
+    python3 src/otsm/trajectory/plot_trajectories.py latest      # newest batch
+    ... --deg                        # angles in degrees
+
+Plots position (with the waypoints), velocity, acceleration and jerk: one row
+per joint, one column per quantity. Saves a PNG in data/trajectories/ (for a
+folder: next to each JSON file), named after the JSON file, so plots of
+different trajectories do not overwrite each other.
 """
 
 import argparse
@@ -19,9 +21,10 @@ import os
 
 import matplotlib.pyplot as plt
 
-from otsm.trajectory.bspline import DEFAULT_OUT_DIR, load_trajectory
 from otsm.planning.path_io import batch_files, find_batch
+from otsm.trajectory.bspline import DEFAULT_OUT_DIR, load_trajectory
 
+# (sample key, column title, unit suffix after rad/deg).
 QUANTITIES = [
     ("q", "position", ""),
     ("qd", "velocity", "/s"),
@@ -31,13 +34,21 @@ QUANTITIES = [
 
 
 def plot_one(file, args, out_dir, show):
-    s = load_trajectory(file)
-    meta = s["meta"]
-    wps = meta["waypoints"]
-    tk = meta["knot_times"]
+    """Plot one trajectory file and save the figure as <out_dir>/<name>_plot.png.
+
+    Args:
+        file: Trajectory .json file (bspline.export_trajectory).
+        args: Parsed command line (uses args.deg).
+        out_dir: Folder for the PNG.
+        show: Also open a window.
+    """
+    samples = load_trajectory(file)
+    meta = samples["meta"]
+    waypoints = meta["waypoints"]
+    knot_t = meta["knot_times"]
     dts = meta["dts"]
     degree = meta["degree"]
-    names = meta["joint_names"] or [f"j{i + 1}" for i in range(s["q"].shape[1])]
+    names = meta["joint_names"] or [f"j{i + 1}" for i in range(samples["q"].shape[1])]
 
     scale = math.degrees(1.0) if args.deg else 1.0
     unit = "deg" if args.deg else "rad"
@@ -46,30 +57,35 @@ def plot_one(file, args, out_dir, show):
         len(names), len(QUANTITIES), sharex=True, figsize=(14, 1.9 * len(names))
     )
     for j, name in enumerate(names):
-        for c, (key, label, suffix) in enumerate(QUANTITIES):
-            ax = axes[j, c]
-            ax.plot(s["t"], s[key][:, j] * scale, color="tab:blue", linewidth=1.5)
+        for col, (key, label, suffix) in enumerate(QUANTITIES):
+            ax = axes[j, col]
+            ax.plot(
+                samples["t"],
+                samples[key][:, j] * scale,
+                color="tab:blue",
+                linewidth=1.5,
+            )
             if key == "q":
                 ax.plot(
-                    tk,
-                    [w[j] * scale for w in wps],
+                    knot_t,
+                    [w[j] * scale for w in waypoints],
                     "o",
                     color="tab:orange",
                     markersize=5,
                     label="waypoints",
                 )
-            for t in tk[1:-1]:
+            for t in knot_t[1:-1]:  # interior waypoint times
                 ax.axvline(t, color="tab:gray", linestyle=":", linewidth=0.8)
             ax.grid(True, alpha=0.3)
             if j == 0:
                 ax.set_title(label, fontsize=10)
-            if c == 0:
+            if col == 0:
                 ax.set_ylabel(f"{name}\n[{unit}]")
             elif j == 0:
                 ax.set_ylabel(f"[{unit}{suffix}]", fontsize=8)
     axes[0, 0].legend(loc="best", fontsize=8)
-    for c in range(len(QUANTITIES)):
-        axes[-1, c].set_xlabel("time [s]")
+    for col in range(len(QUANTITIES)):
+        axes[-1, col].set_xlabel("time [s]")
 
     dts_txt = ", ".join(f"{d:g}" for d in dts)
     start = (meta.get("start") or {}).get("name", "start")
@@ -77,7 +93,7 @@ def plot_one(file, args, out_dir, show):
     fig.suptitle(
         f"{start} -> {goal}  |  "
         f"B-spline degree {degree}  |  "
-        f"dt = [{dts_txt}] s  |  T = {tk[-1]:g} s",
+        f"dt = [{dts_txt}] s  |  T = {knot_t[-1]:g} s",
         fontsize=10,
     )
     fig.tight_layout()
@@ -91,12 +107,13 @@ def plot_one(file, args, out_dir, show):
     if show:
         try:
             plt.show()
-        except Exception:
+        except Exception:  # no display (e.g. over SSH): the PNG is enough
             pass
     plt.close(fig)
 
 
 def main():
+    """Command-line entry point (see the module docstring)."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "file", help="exported trajectory (.json), batch folder, or 'latest'"
@@ -107,8 +124,10 @@ def main():
     base = DEFAULT_OUT_DIR
     target = find_batch(args.file, base)
     if os.path.isdir(target):
-        for f in batch_files(target):
-            plot_one(f, args, target, show=False)  # no window: one per file is too many
+        for traj_file in batch_files(target):
+            plot_one(
+                traj_file, args, target, show=False
+            )  # no window: one per file is too many
     else:
         plot_one(target, args, base, show=True)
 

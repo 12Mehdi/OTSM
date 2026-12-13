@@ -1,22 +1,28 @@
-"""Collision check: does the robot hit the environment anywhere along a trajectory?
+"""Constraint: does the robot hit the environment anywhere along a trajectory?
+
+Role in the pipeline: used by the planner (planning/plan_paths.py, "is this
+pose free?") and by the optimizer as the 25th constraint (the B-spline
+between the waypoints depends on the timing, so it can leave the
+collision-free straight segments found by the planner).
 
 Checked: every moving robot part (arm links, gripper, payload) against
   - the fixed parts in the URDF (the cylinder under the robot),
   - the obstacles that were in the scene when the path was planned
     (saved in the path file under "obstacles"), and
-  - the workcell from scenes.py (table, cylinders, back wall) if the path file
-    doesn't contain it (e.g. older paths, planned when it was still in the URDF).
+  - the workcell from scenes/scenes.py (table, cylinders, back wall) if the
+    path file doesn't contain it (e.g. older paths, planned when it was still
+    in the URDF).
 Optional (give an SRDF): the robot against itself, e.g. wrist vs. upper arm.
   Pairs listed in the SRDF as <disable_collisions> are skipped.
-  The planner (plan_paths.py) uses this; the optimizer does not need it.
+  The planner uses this; the optimizer does not need it.
 
 Sign convention (same as limits.py): g <= 0 -> no collision.
     g = share of the checked poses that collide (0.25 = a quarter of them)
 
-The poses are not checked at every time sample (too slow) but whenever some joint
-has moved by `step` rad since the last checked pose (default 0.01 rad = 0.57 deg,
-about 1 cm at 1 m reach). The timing does not change how far the joints move,
-so the number of checks stays about the same for every candidate.
+The poses are not checked at every time sample (too slow) but whenever some
+joint has moved by `step` rad since the last checked pose (default 0.01 rad =
+0.57 deg, about 1 cm at 1 m reach). The timing does not change how far the
+joints move, so the number of checks stays about the same for every candidate.
 """
 
 import os
@@ -24,21 +30,30 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
+from otsm.scenes.scenes import WORKCELL, to_obstacle
+
 try:
     import coal
 except ImportError:  # older installs call it hppfcl
     import hppfcl as coal
 
 
-# the ROS packages of this repository (src/ros), next to this Python package
+# The ROS packages of this repository (src/ros), next to this Python package.
 ROS_DIR = os.path.normpath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ros")
 )
 
 
 def package_dirs(urdf_path):
-    """Folders in which pinocchio looks for package://... meshes: the URDF's own
-    folder, src/ros, and the installed ROS packages."""
+    """Folders in which pinocchio looks for package://... meshes.
+
+    Args:
+        urdf_path: Path to the URDF.
+
+    Returns:
+        list of str: The URDF's own folder, src/ros, and <prefix>/share of
+        every installed ROS package in $AMENT_PREFIX_PATH (existing ones only).
+    """
     dirs = [os.path.dirname(os.path.abspath(urdf_path)), ROS_DIR]
     for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(os.pathsep):
         if prefix:
@@ -47,19 +62,30 @@ def package_dirs(urdf_path):
 
 
 def default_srdf(urdf_path):
-    """The FR5 SRDF in the workspace, or None if it is not there."""
-    dirs = package_dirs(urdf_path)
-    for d in dirs:
-        f = os.path.join(
-            d, "fairino5_v6_moveit2_config", "config", "fairino5_v6_robot.srdf"
+    """Path of the FR5 SRDF (MoveIt config), or None if it is not found.
+
+    Args:
+        urdf_path: Path to the URDF (its folder is searched first).
+    """
+    for folder in package_dirs(urdf_path):
+        srdf_file = os.path.join(
+            folder, "fairino5_v6_moveit2_config", "config", "fairino5_v6_robot.srdf"
         )
-        if os.path.isfile(f):
-            return f
+        if os.path.isfile(srdf_file):
+            return srdf_file
     return None
 
 
 def disabled_pairs(srdf_path):
-    """Link pairs the SRDF says never need checking (as sorted tuples)."""
+    """Link pairs the SRDF says never need checking.
+
+    Args:
+        srdf_path: Path to the SRDF.
+
+    Returns:
+        set of (str, str): Link name pairs, each tuple sorted so that the
+        lookup does not depend on the order.
+    """
     root = ET.parse(srdf_path).getroot()
     return {
         tuple(sorted((e.get("link1"), e.get("link2"))))
@@ -68,34 +94,58 @@ def disabled_pairs(srdf_path):
 
 
 def _shape(prim):
-    d = [float(v) for v in prim["dimensions"]]
+    """coal geometry for one obstacle primitive (box or cylinder) [m]."""
+    dims = [float(v) for v in prim["dimensions"]]
     if prim["type"] == "box":
-        return coal.Box(*d)
-    if prim["type"] == "cylinder":  # dimensions: [height, radius]
-        return coal.Cylinder(d[1], d[0])
+        return coal.Box(*dims)
+    if prim["type"] == "cylinder":
+        # ROS (shape_msgs) order is [height, radius]; coal wants (radius, length).
+        return coal.Cylinder(dims[1], dims[0])
     raise ValueError(
         f"obstacle type {prim['type']!r} not supported (only box, cylinder)"
     )
 
 
 def with_workcell(obstacles):
-    """Add the workcell (scenes.py) parts that are missing from the obstacle list."""
-    from otsm.scenes.scenes import WORKCELL, to_obstacle
+    """Add the workcell (scenes.py) parts that are missing from the obstacle list.
 
+    Args:
+        obstacles: Obstacle dicts as saved in path files.
+
+    Returns:
+        list: `obstacles` plus every missing table/cylinder/wall part.
+    """
     have = {o["id"] for o in obstacles}
     return list(obstacles) + [to_obstacle(w) for w in WORKCELL if w["name"] not in have]
 
 
 def _se3(pin, pose):
+    """Pose dict {"position": [x, y, z], "orientation_xyzw": [...]} -> pin.SE3."""
     x, y, z, w = pose.get("orientation_xyzw", (0.0, 0.0, 0.0, 1.0))
     if x == y == z == w == 0.0:
+        # An all-zero quaternion (unset ROS message field) means "no rotation".
         w = 1.0
     R = pin.Quaternion(w, x, y, z).normalized().toRotationMatrix()
     return pin.SE3(R, np.array(pose["position"], dtype=float))
 
 
 class CollisionChecker:
-    """Create once per path (it loads the meshes), then call check() often."""
+    """Robot-vs-environment (and optionally robot-vs-itself) collision checks.
+
+    Create once per path (it loads the meshes), then call g() or hits() often.
+
+    Args:
+        urdf_path: Robot URDF (with collision meshes).
+        obstacles: Obstacle dicts as saved in path files (scenes.to_obstacle
+            format). The workcell is added if missing.
+        step: Max joint motion [rad] between two checked poses (see g()).
+        margin: Safety distance [m]: closer than this counts as a collision.
+        srdf: SRDF path to also check robot vs. itself; None = skip.
+
+    Attributes:
+        obstacle_names: Ids of all obstacles that are checked.
+        model: pinocchio.Model of the robot.
+    """
 
     def __init__(self, urdf_path, obstacles=(), step=0.01, margin=0.0, srdf=None):
         import pinocchio as pin
@@ -115,53 +165,66 @@ class CollisionChecker:
 
         geoms = self.cmodel.geometryObjects
         frame = lambda g: self.model.frames[g.parentFrame].name  # noqa: E731
-        # moving = attached to a joint; static = fixed to the world (table, wall, ...)
+        # Moving = attached to a joint; static = fixed to the world (table, wall, ...).
         self.moving = [(i, frame(g)) for i, g in enumerate(geoms) if g.parentJoint > 0]
-        # quick pre-test: a sphere around each moving part (centre in its own frame)
+        # Quick pre-test: a bounding sphere around each part (center in its own
+        # frame; radius = half the diagonal of its local bounding box, + margin)
+        # so the exact coal test only runs for parts that can actually touch.
         self.spheres = {}
         for i in range(len(geoms)):
-            bv = geoms[i].geometry
-            bv.computeLocalAABB()
-            lo, hi = np.array(bv.aabb_local.min_), np.array(bv.aabb_local.max_)
-            self.spheres[i] = ((lo + hi) / 2, np.linalg.norm(hi - lo) / 2 + margin)
+            geometry = geoms[i].geometry
+            geometry.computeLocalAABB()
+            box_min = np.array(geometry.aabb_local.min_)
+            box_max = np.array(geometry.aabb_local.max_)
+            self.spheres[i] = (
+                (box_min + box_max) / 2,
+                np.linalg.norm(box_max - box_min) / 2 + margin,
+            )
+        # Static parts: (name, coal geometry, world placement M).
         self.static = [
             (frame(g), g.geometry, self.gdata.oMg[i].copy())
             for i, g in enumerate(geoms)
             if g.parentJoint == 0 and frame(g) != "base_link"  # base: robot itself
         ]
         self.obstacle_names = []
-        for o in with_workcell(obstacles):
-            M_obj = self._frame_pose(o.get("frame_id", "base_link")) * _se3(
-                pin, o["pose"]
+        for obstacle in with_workcell(obstacles):
+            # World <- obstacle frame (e.g. table_surface) <- object <- primitive.
+            M_obj = self._frame_pose(obstacle.get("frame_id", "base_link")) * _se3(
+                pin, obstacle["pose"]
             )
-            for prim in o["primitives"]:
+            for prim in obstacle["primitives"]:
                 M = M_obj * _se3(pin, prim["pose"])
-                self.static.append((o["id"], _shape(prim), M))
-            self.obstacle_names.append(o["id"])
-        # robot vs. itself: every pair of robot parts that can move relative to
-        # each other, except the pairs the SRDF switches off
+                self.static.append((obstacle["id"], _shape(prim), M))
+            self.obstacle_names.append(obstacle["id"])
+        # Robot vs. itself: every pair of robot parts that can move relative to
+        # each other, except the pairs the SRDF switches off.
         self.self_pairs = []
         if srdf:
-            off = disabled_pairs(srdf)
-            robot = self.moving + [
+            disabled = disabled_pairs(srdf)
+            robot_parts = self.moving + [
                 (i, frame(g)) for i, g in enumerate(geoms) if frame(g) == "base_link"
             ]
-            for a, (i, li) in enumerate(robot):
-                for j, lj in robot[a + 1 :]:
+            for n, (i, link_i) in enumerate(robot_parts):
+                for j, link_j in robot_parts[n + 1 :]:
                     same_body = geoms[i].parentJoint == geoms[j].parentJoint
                     if (
-                        li != lj
+                        link_i != link_j
                         and not same_body
-                        and tuple(sorted((li, lj))) not in off
+                        and tuple(sorted((link_i, link_j))) not in disabled
                     ):
-                        self.self_pairs.append((i, j, li, lj))
-        # world-axis box around every obstacle, for the quick pre-test
-        boxes = [self._world_box(s, M) for _, s, M in self.static]
+                        self.self_pairs.append((i, j, link_i, link_j))
+        # World-axis box around every obstacle, for the quick pre-test.
+        boxes = [self._world_box(shape, M) for _, shape, M in self.static]
         self.lo = np.array([b[0] for b in boxes])
         self.hi = np.array([b[1] for b in boxes])
 
     @staticmethod
     def _world_box(shape, M):
+        """World-axis-aligned bounding box (min, max) [m] of a shape placed at M.
+
+        The 8 corners of the local box are transformed to the world, so the
+        result also encloses rotated shapes.
+        """
         shape.computeLocalAABB()
         lo, hi = np.array(shape.aabb_local.min_), np.array(shape.aabb_local.max_)
         corners = np.array(
@@ -176,6 +239,11 @@ class CollisionChecker:
         return world.min(axis=0), world.max(axis=0)
 
     def _frame_pose(self, name):
+        """World placement of a URDF frame at the neutral pose.
+
+        Obstacles are given relative to such a frame; base_link and world
+        are the identity.
+        """
         if name in ("base_link", "world", ""):
             return self.pin.SE3.Identity()
         if not self.model.existFrame(name):
@@ -185,54 +253,85 @@ class CollisionChecker:
         return self.data.oMf[self.model.getFrameId(name)].copy()
 
     def hits(self, q, first=False):
-        """Set of (robot part, obstacle) pairs that touch at joint position q.
-        first=True: stop at the first contact (enough for a yes/no answer)."""
+        """Collision pairs at one joint configuration.
+
+        Args:
+            q: Joint angles [rad], shape (6,).
+            first: Stop at the first contact (enough for a yes/no answer).
+
+        Returns:
+            set of (str, str): (robot link, obstacle) or (link, link) pairs
+            that touch (or are closer than `margin`). Empty = free.
+        """
         pin, geoms = self.pin, self.cmodel.geometryObjects
         pin.forwardKinematics(self.model, self.data, q)
         pin.updateGeometryPlacements(self.model, self.data, self.cmodel, self.gdata)
         found = set()
         for i, link in self.moving:
             Mi = self.gdata.oMg[i]
-            centre, radius = self.spheres[i]
-            c = Mi.rotation @ centre + Mi.translation
-            gap = np.maximum(self.lo - c, 0) + np.maximum(c - self.hi, 0)
+            center, radius = self.spheres[i]
+            center_world = Mi.rotation @ center + Mi.translation
+            # Per-axis distance from the sphere center to each obstacle box
+            # (0 inside); sphere and box overlap if its norm <= radius.
+            gap = np.maximum(self.lo - center_world, 0) + np.maximum(
+                center_world - self.hi, 0
+            )
             near = np.flatnonzero((gap * gap).sum(axis=1) <= radius * radius)
             for j in near:  # only obstacles close enough to touch
                 name, shape, M = self.static[j]
-                res = coal.CollisionResult()
-                if coal.collide(geoms[i].geometry, Mi, shape, M, self.request, res):
+                result = coal.CollisionResult()
+                if coal.collide(geoms[i].geometry, Mi, shape, M, self.request, result):
                     found.add((link, name))
                     if first:
                         return found
-        for i, j, li, lj in self.self_pairs:
+        for i, j, link_i, link_j in self.self_pairs:
             Mi, Mj = self.gdata.oMg[i], self.gdata.oMg[j]
             (ci, ri), (cj, rj) = self.spheres[i], self.spheres[j]
             gap = (Mi.rotation @ ci + Mi.translation) - (
                 Mj.rotation @ cj + Mj.translation
             )
             if gap @ gap > (ri + rj) ** 2:
-                continue  # far apart
-            res = coal.CollisionResult()
+                continue  # bounding spheres apart
+            result = coal.CollisionResult()
             if coal.collide(
-                geoms[i].geometry, Mi, geoms[j].geometry, Mj, self.request, res
+                geoms[i].geometry, Mi, geoms[j].geometry, Mj, self.request, result
             ):
-                found.add((li, lj))
+                found.add((link_i, link_j))
                 if first:
                     return found
         return found
 
     def check_indices(self, q):
-        """Indices of the samples to check: first, last, and every `step` rad."""
-        idx, last = [0], q[0]
+        """Indices of the samples to check.
+
+        Args:
+            q: Sampled joint angles [rad], shape (N, 6).
+
+        Returns:
+            list of int: First and last sample, plus every sample where some
+            joint has moved by >= `step` rad since the last checked one.
+        """
+        indices, last = [0], q[0]
         for k in range(1, len(q) - 1):
             if np.abs(q[k] - last).max() >= self.step:
-                idx.append(k)
+                indices.append(k)
                 last = q[k]
-        idx.append(len(q) - 1)
-        return idx
+        indices.append(len(q) - 1)
+        return indices
 
     def g(self, q):
-        """Constraint value: share of checked poses in collision (0 = free)."""
-        idx = self.check_indices(np.asarray(q))
-        bad = sum(1 for k in idx if self.hits(q[k], first=True))
-        return bad / len(idx)
+        """Collision constraint value for a sampled trajectory.
+
+        A fraction (not just 0/1) lets NSGA-II rank infeasible candidates by
+        how much they collide.
+
+        Args:
+            q: Sampled joint angles [rad], shape (N, 6).
+
+        Returns:
+            float: Share of the checked poses in collision, in [0, 1]
+            (0 = free, so g <= 0 means the constraint is kept).
+        """
+        indices = self.check_indices(np.asarray(q))
+        n_colliding = sum(1 for k in indices if self.hits(q[k], first=True))
+        return n_colliding / len(indices)
