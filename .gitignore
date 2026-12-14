@@ -11,5 +11,6 @@ __pycache__/
 # generated paths, trajectories and results (archive the ones used in the thesis)
 /data/
 
-README.old.md/tuning/
+README.old.md
+/tuning/
 /docs/
