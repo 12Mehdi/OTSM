@@ -252,7 +252,7 @@ class Planner:
 
     Args:
         cfg: Settings dict built in main() (urdf, scene, collision_step,
-            margin, self_collision, planner, time, no_simplify,
+            margin, self_collision, planner, range, time, no_simplify,
             simplify_rounds, combine_near).
         seed: Seed for OMPL's random number generator.
     """
@@ -344,7 +344,10 @@ class Planner:
         """
         self.ss.clear()
         self.ss.setStartAndGoalStates(self.state(start), self.state(goal))
-        self.ss.setPlanner(self.planner_cls(self.si))
+        planner = self.planner_cls(self.si)
+        if self.cfg["range"] > 0 and hasattr(planner, "setRange"):
+            planner.setRange(self.cfg["range"])  # else OMPL's choice
+        self.ss.setPlanner(planner)
         solved = self.ss.solve(self.cfg["time"])
         if not (solved and self.ss.haveExactSolutionPath()):
             return None
@@ -365,7 +368,7 @@ def read_current_pose():
         sys.exit("ROS is not available here. Give a start pose, e.g. --start home")
     if q is None:
         sys.exit(
-            "Could not read /joint_states. Is ./run.sh running? Or use --start home"
+            "Could not read /joint_states. Is ./run.sh rviz (or gazebo) running? Or use --start home"
         )
     return np.array(q, dtype=float)
 
@@ -455,6 +458,12 @@ def main(argv=None):
         default=config.PLANNER,
         help="OMPL planner, e.g. RRTConnect, RRTstar, PRM",
     )
+    parser.add_argument(
+        "--range",
+        type=float,
+        default=config.PLANNER_RANGE,
+        help="longest step [rad] of RRT-type planners (0 = OMPL's choice)",
+    )
     add_collision_arguments(parser)
     parser.add_argument(
         "--no-simplify", action="store_true", help="keep the raw planner path"
@@ -485,6 +494,10 @@ def main(argv=None):
 
     if not hasattr(og, args.planner):
         sys.exit(f"Unknown OMPL planner: {args.planner}")
+    if args.range < 0:
+        sys.exit("--range must be >= 0 (0 = OMPL's choice)")
+    if args.range > 0 and not hasattr(getattr(og, args.planner), "setRange"):
+        print(f"Note: {args.planner} has no step length; --range is ignored.")
 
     # Without --seed: new random paths every run. The seed is printed and saved in
     # every path file, so any run can be repeated with --seed.
@@ -500,6 +513,7 @@ def main(argv=None):
         margin=args.margin,
         self_collision=not args.no_self_collision,
         planner=args.planner,
+        range=args.range,
         time=args.time,
         no_simplify=args.no_simplify,
         simplify_rounds=config.SIMPLIFY_ROUNDS,

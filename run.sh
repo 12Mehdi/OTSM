@@ -1,9 +1,24 @@
 #!/bin/bash
-# ./run.sh          -> RViz only (pretend robot)
+# ./run.sh          -> the GUI (settings, simulation, algorithm, results)
+# ./run.sh rviz     -> RViz only (pretend robot)
 # ./run.sh gazebo   -> Gazebo + RViz (simulated robot)
-# Both load the workcell (table, cylinders, back wall) automatically once MoveIt is up.
+# RViz and Gazebo load the workcell (table, cylinders, back wall) automatically
+# once MoveIt is up. The GUI's "Run simulation" button calls ./run.sh rviz|gazebo.
 cd "$(dirname "$0")"
 source ./env.sh   # ROS 2 (ROS_DISTRO, default jazzy), venv, PYTHONPATH, URDF, LIMITS
+
+case "$1" in
+    "")
+        exec python3 src/otsm/gui.py
+        ;;
+    rviz | gazebo)
+        ;;
+    *)
+        echo "Usage: ./run.sh [rviz | gazebo]   (no argument: the GUI)" >&2
+        exit 1
+        ;;
+esac
+
 colcon build
 source install/setup.bash
 # Full robot model (robot + gripper + payload) for the Python code (energy,

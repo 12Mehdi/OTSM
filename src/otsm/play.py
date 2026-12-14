@@ -4,7 +4,7 @@ Role in the pipeline: step 4. Plays a trajectory exported by step 3, either as
 an RViz animation or executed by the simulated controller in Gazebo.
 
 Usage (from the repository root, after `source env.sh`):
-    ./run.sh                         # first: RViz + MoveIt (or ./run.sh gazebo)
+    ./run.sh rviz                    # first: RViz + MoveIt (or ./run.sh gazebo)
     python3 src/otsm/play.py                     # menu with the latest result
     python3 src/otsm/play.py compromise          # or fastest, lowest_energy, ...
     python3 src/otsm/play.py <trajectory>.json   # any trajectory file
@@ -203,7 +203,11 @@ def execute(node, traj):
     for _ in range(20):  # let the node discover the other nodes (~2 s)
         rclpy.spin_once(node, timeout_sec=0.1)
     if node.count_publishers("/clock") == 0:
-        sys.exit("No /clock found, so the simulation seems not to run. Stopped.")
+        sys.exit(
+            "No /clock found: Gazebo is not running (the RViz-only ./run.sh rviz has no "
+            "/clock). Start it with ./run.sh gazebo, or play without --gazebo for "
+            "an RViz preview. Stopped."
+        )
 
     current = get_current_joints(traj.joint_names)
     if current is None:

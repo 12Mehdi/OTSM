@@ -64,6 +64,7 @@ from otsm.optimization.optimize_path import (
     add_optimizer_arguments,
     collision_checker,
     draw_picks,
+    generations_run,
     operator_settings,
     optimize,
     pick_solutions,
@@ -105,8 +106,9 @@ def optimize_one(job):
 
     Returns:
         dict: name, n_waypoints, start_dts, start_F, start_ok, start_free,
-        dts (list of timings on the path's front), F (their objectives),
-        seconds; or "error" with empty dts/F if the path failed.
+        generations and evaluations (actually run), dts (list of timings on
+        the path's front), F (their objectives), seconds; or "error" with
+        empty dts/F if the path failed.
     """
     t0 = time.time()
     out = {"name": job["name"], "n_waypoints": len(job["waypoints"])}
@@ -149,6 +151,8 @@ def optimize_one(job):
             start_F=[float(v) for v in F0],
             start_ok=bool((G0[:-1] <= 0).all()),  # speed/acc/torque limits
             start_free=None if collision is None else bool(G0[-1] <= 0),
+            generations=generations_run(res),
+            evaluations=int(res.algorithm.evaluator.n_eval),
             dts=[] if res.X is None else np.atleast_2d(res.X).tolist(),
             F=[] if res.F is None else np.atleast_2d(res.F).tolist(),
         )
@@ -297,7 +301,8 @@ def main():
             print(
                 f"  {result['name']}: "
                 f"{result.get('error') or str(len(result['F'])) + ' solutions'} "
-                f"({result['seconds']:.0f} s)"
+                f"({result.get('generations', 0)} generations, "
+                f"{result['seconds']:.0f} s)"
             )
 
     # Put all solutions together and keep only the combined front.
@@ -389,7 +394,7 @@ def main():
         front,
         picks,
         os.path.join(out, "pareto_all_paths.png"),
-        f"{len(paths)} paths, energy: {args.kind}, pop {args.pop}, gen {args.gen}, "
+        f"{len(paths)} paths, energy: {config.ENERGY_MODEL}/{args.kind}, pop {args.pop}, gen {args.gen}, "
         f"seed {args.seed}",
     )
     print(f"\nSaved to {out}  (total {time.time() - t0:.0f} s)")

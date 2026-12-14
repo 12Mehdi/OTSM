@@ -31,9 +31,11 @@ The pipeline has four stages:
 ```
 OTSM/
 ├── env.sh                    Environment for every terminal: ROS 2, venv, PYTHONPATH, URDF, LIMITS
-├── run.sh                    Build the workspace, regenerate the full URDF, start RViz (or Gazebo), load the workcell
+├── run.sh                    Start the GUI; or (rviz|gazebo) build the workspace, regenerate the full URDF, start RViz/Gazebo, load the workcell
 ├── requirements.txt          Pinned pip packages (pymoo, ompl, ...)
 ├── README.md
+├── docs/
+│   └── parameters.md         Every setting of config.py: effect on time and results, safety settings marked
 ├── data/                     Generated, git-ignored. Archive the folders used in the thesis.
 │   ├── paths/                Planned path batches            <time>_<start>_to_<goal>_batch/path_NNN.json
 │   ├── trajectories/         Exported B-spline trajectories  <batch>/path_NNN_deg5.json
@@ -153,7 +155,7 @@ this automatically, add the same `source` line to `~/.bashrc`.
 
 ```bash
 cd ~/OTSM
-./run.sh          # colcon build, regenerate src/ros/fr5_full.urdf, start MoveIt + RViz
+./run.sh rviz     # colcon build, regenerate src/ros/fr5_full.urdf, start MoveIt + RViz
 ```
 
 RViz should show the robot on the table, with the cylinders and the back wall.
@@ -167,7 +169,7 @@ Run everything from the repository root, after `source env.sh`.
 ### Graphical interface
 
 ```bash
-python3 src/otsm/gui.py
+./run.sh                  # or: python3 src/otsm/gui.py (after source env.sh)
 ```
 
 One window for the whole pipeline. It runs the same commands as the sections
@@ -181,7 +183,7 @@ below and shows their output.
   apply to the runs started from the GUI. `config.py` itself is not changed, but
   every result file records the values used.
 - **Scene**: the stage used by the simulation and by the planner.
-- **Run simulation**: `./run.sh` (RViz) or `./run.sh gazebo`, then loads the chosen
+- **Run simulation**: `./run.sh rviz` or `./run.sh gazebo`, then loads the chosen
   scene. **Load scene** puts another scene into the running simulation; **Stop**
   ends it.
 - **Run algorithm**: planning → B-splines → optimization → results, with the
@@ -194,7 +196,7 @@ below and shows their output.
 ### Start the visualization (optional)
 
 ```bash
-./run.sh            # RViz only (MoveIt "fake" robot)
+./run.sh rviz       # RViz only (MoveIt "fake" robot)
 ./run.sh gazebo     # Gazebo + RViz (simulated robot, required for play.py --gazebo)
 ```
 
@@ -229,7 +231,8 @@ play.py ──► RViz preview / Gazebo execution
 
 > **Settings.** Every default value lives in `src/otsm/config.py`; the command-line
 > options (or the GUI, through the environment variable `OTSM_CONFIG`) override it
-> for one run. Every result file (path files, `batch.json`,
+> for one run. [docs/parameters.md](docs/parameters.md) explains every setting, its
+> effect on computation time and results, and which ones are safety settings. Every result file (path files, `batch.json`,
 > `pareto.json`) stores the settings used (`settings`), a full copy of the config
 > (`config`), the git commit (`git_commit`) and the package versions (`versions`).
 >
@@ -263,6 +266,7 @@ Useful options:
 - `--no-self-collision`: do not check the robot against itself.
 - `--min-diff`: minimum difference between paths, in rad.
 - `--seed`: random seed; the same seed gives the same paths.
+- `--range`: longest step of RRT-type planners, in rad (default 0 = OMPL's choice, about 3 rad).
 
 ### 2. Build the B-spline trajectories with a feasible starting timing
 
@@ -287,7 +291,9 @@ Output, in `data/results/<time>_<batch>_<kind>_seed<seed>/`:
 
 Repeat with `--kind positive` and `--kind abs` to compare the energy models.
 Use `--no-collision` to turn the collision constraint off, and `--no-show` to not
-open the Pareto plot when done. `batch.json` also stores the run time
+open the Pareto plot when done. `--stop converged` stops each path as soon as the
+hypervolume of its front stops growing (`--stop-tol`, `--stop-period`; `--gen` is then
+the maximum); see [docs/parameters.md](docs/parameters.md). `batch.json` also stores the run time
 (`seconds`, the whole optimization; `paths[].seconds`, each path). The collision check
 uses the same options and defaults as the planner (`--margin`, `--collision-step`,
 `--no-self-collision`). The NSGA-II operators can be changed with `--sbx-*`,
@@ -308,7 +314,7 @@ Output: `data/results/<time>_<name>_<kind>_seed<seed>/pareto.png`, `pareto.json`
 ```bash
 ./run.sh gazebo                            # terminal 1
 python3 src/otsm/play.py --gazebo       # terminal 2: choose fastest / compromise / ... from the latest result
-python3 src/otsm/play.py compromise     # RViz preview only (works with ./run.sh)
+python3 src/otsm/play.py compromise     # RViz preview only (works with ./run.sh rviz)
 ```
 
 ---

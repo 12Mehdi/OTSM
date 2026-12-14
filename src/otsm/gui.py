@@ -14,7 +14,9 @@ separate processes (exactly the commands of the README) and shows their output.
   - Results: the combined Pareto front and the picks (fastest, compromise, ...),
     which can be played in RViz or Gazebo.
 
-Usage (from the repository root, after `source env.sh`):
+Usage (from the repository root):
+    ./run.sh
+or, after `source env.sh`:
     python3 src/otsm/gui.py
 """
 
@@ -37,6 +39,7 @@ from datetime import datetime
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
+from otsm.objectives.f2_energy import DRIVE_SETTINGS
 from otsm.planning.path_io import PATHS_DIR, REPO_DIR, RESULTS_DIR, TRAJ_DIR
 from otsm.planning.poses import POSES
 from otsm.scenes.scenes import SCENES
@@ -51,7 +54,25 @@ LIMITS = os.environ.get("LIMITS") or os.path.join(
 CURRENT_POSE = "current (robot)"  # start option: plan from the robot's pose (ROS)
 PICKS = ["fastest", "compromise", "lowest_energy", "lowest_jerk"]
 PLANNERS = ["RRTConnect", "RRTstar", "RRT", "PRM", "KPIECE1", "BITstar"]
-READ_ONLY = {"ENERGY_KINDS"}  # the choices for ENERGY_KIND, not a setting
+# Per-joint drive data (6 values or None), used only by ENERGY_MODEL = "drive".
+# name -> True if the values must be > 0 (else >= 0).
+JOINT_SETTINGS = {name: positive for name, (_, positive) in DRIVE_SETTINGS.items()}
+DISABLED_COLOR = "#9e9e9e"
+# Planners without a step length (PLANNER_RANGE has no effect on them).
+NO_RANGE_PLANNERS = {"PRM", "PRMstar", "LazyPRM", "LazyPRMstar", "SPARS", "SPARStwo",
+                     "BITstar", "ABITstar", "AITstar", "FMT", "BFMT"}
+# Settings that are only used for some values of another setting:
+# name -> (setting it depends on, test of that setting's value). Unused
+# settings are greyed out, or hidden if they depend on a setting in
+# HIDE_UNUSED (the energy model: each model shows only its own settings).
+ENABLED_WHEN = {
+    "MOTOR_EFFICIENCY": ("ENERGY_MODEL", lambda v: v == "efficiency"),
+    **{name: ("ENERGY_MODEL", lambda v: v == "drive") for name in JOINT_SETTINGS},
+    "STOP_TOL": ("STOP_RULE", lambda v: v == "converged"),
+    "STOP_PERIOD": ("STOP_RULE", lambda v: v == "converged"),
+    "PLANNER_RANGE": ("PLANNER", lambda v: v.strip() not in NO_RANGE_PLANNERS),
+}
+HIDE_UNUSED = {"ENERGY_MODEL"}
 STEPS = [
     ("plan", "Planning"),
     ("spline", "B-splines"),
@@ -219,6 +240,32 @@ def parse_value(text, default):
     return number(value, isinstance(default, int))
 
 
+def parse_joint_values(text, positive):
+    """Per-joint drive data: None, or 6 numbers (> 0 or >= 0).
+
+    Args:
+        text: What the user typed ("" or "None" = not set).
+        positive: True if the values must be > 0.
+
+    Returns:
+        tuple of 6 floats, or None. Raises ValueError if it does not fit.
+    """
+    text = text.strip()
+    if text in ("", "None"):
+        return None
+    try:
+        value = ast.literal_eval(text)
+    except (ValueError, SyntaxError):
+        raise ValueError(f"not a value: {text!r}")
+    if not isinstance(value, (tuple, list)) or len(value) != 6:
+        raise ValueError("needs 6 values, one per joint (j1, ..., j6)")
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in value):
+        raise ValueError("all values must be numbers")
+    if any(v <= 0 if positive else v < 0 for v in value):
+        raise ValueError("all values must be " + ("> 0" if positive else ">= 0"))
+    return tuple(float(v) for v in value)
+
+
 def show_value(value):
     """Text for an input field (tuples without brackets noise)."""
     if value is None:
@@ -303,6 +350,8 @@ class SettingField:
         """
         self.setting = setting
         self.on_change = on_change
+        self.enabled = True
+        self.required = lambda: False  # per-joint data: set by App (drive model)
         self.label = ttk.Label(parent, text=setting.name)
         self.label.grid(row=row, column=0, sticky="w", padx=(4, 8), pady=1)
         Tooltip(self.label, setting.help)
@@ -327,8 +376,6 @@ class SettingField:
         else:
             self.var = tk.StringVar()
             self.widget = ttk.Entry(parent, textvariable=self.var, width=20)
-            if setting.name in READ_ONLY:
-                self.widget.state(["readonly"])
         self.widget.grid(row=row, column=1, sticky="we", pady=1)
         Tooltip(self.widget, setting.help)
         self.reset()
@@ -364,6 +411,25 @@ class SettingField:
             values.append(rounded)
         self.var.set(show_value(tuple(values)))
 
+    def set_enabled(self, enabled):
+        """Grey the field out (it has no effect with the chosen options)."""
+        self.enabled = enabled
+        if isinstance(self.widget, ttk.Frame):  # sliders
+            for child in self.widget.winfo_children():
+                child.state(["!disabled"] if enabled else ["disabled"])
+        else:
+            # (A read-only list keeps its separate "readonly" state.)
+            self.widget.state(["!disabled"] if enabled else ["disabled"])
+        self.check()
+
+    def set_visible(self, visible):
+        """Show or hide the field (grid() restores its place in the section)."""
+        for widget in (self.label, self.widget):
+            if visible:
+                widget.grid()
+            else:
+                widget.grid_remove()
+
     def reset(self, setting=None):
         """Show the default value (of `setting`, if given: a re-read file)."""
         if setting is not None:
@@ -378,10 +444,13 @@ class SettingField:
 
     def value(self):
         """The current value. Raises ValueError if the text is invalid."""
-        if self.setting.name in READ_ONLY:
-            return self.setting.default
         if isinstance(self.setting.default, bool):
             return bool(self.var.get())
+        if self.setting.name in JOINT_SETTINGS:
+            value = parse_joint_values(self.var.get(), JOINT_SETTINGS[self.setting.name])
+            if value is None and self.required():
+                raise ValueError('needed by the "drive" energy model (6 values)')
+            return value
         value = parse_value(self.var.get(), self.setting.default)
         if self.setting.name in SLIDERS and not any(value):
             raise ValueError("at least one weight must be above 0")
@@ -399,7 +468,10 @@ class SettingField:
         ):
             self.widget.configure(style="TEntry" if valid else "Invalid.TEntry")
         self.label.configure(
-            foreground=CHANGED_COLOR if changed else "",
+            foreground=(
+                DISABLED_COLOR if not self.enabled
+                else CHANGED_COLOR if changed else ""
+            ),
             font=self.bold if changed else "TkDefaultFont",
         )
         self.on_change()
@@ -583,8 +655,17 @@ class App:
 
         self.sections = {}  # title -> Section
         settings = read_settings()
-        kinds = next((s.default for s in settings if s.name == "ENERGY_KINDS"), None)
+        # NAMES = tuple of the allowed values of NAME (e.g. ENERGY_KINDS for
+        # ENERGY_KIND): NAME becomes a list, NAMES itself is not shown.
+        by_name = {s.name: s for s in settings}
+        self.choice_lists = {
+            s.name for s in settings
+            if s.name.endswith("S") and s.name[:-1] in by_name
+            and isinstance(s.default, tuple)
+        }
         for setting in settings:
+            if setting.name in self.choice_lists:
+                continue
             section = self.sections.get(setting.section)
             if section is None:
                 section = self.sections[setting.section] = Section(inner, setting.section)
@@ -592,11 +673,39 @@ class App:
             row = len(frame.grid_slaves(column=0))
             self.fields[setting.name] = SettingField(
                 frame, row, setting, self.update_changed,
-                choices=kinds if setting.name == "ENERGY_KIND" else None,
+                choices=(
+                    by_name[setting.name + "S"].default
+                    if setting.name + "S" in self.choice_lists else None
+                ),
             )
-        self.update_changed()
+        # Some settings are only used for some values of another one.
+        for name in JOINT_SETTINGS:
+            if name in self.fields:
+                self.fields[name].required = self.drive_model
+        for controller in {c for c, _ in ENABLED_WHEN.values()}:
+            if controller in self.fields:
+                self.fields[controller].var.trace_add(
+                    "write", lambda *_: self.dependencies_changed()
+                )
+        # Width with every setting shown, so that hidden ones fit when shown.
         inner.update_idletasks()
         canvas.configure(width=inner.winfo_reqwidth())
+        self.dependencies_changed()
+        self.update_changed()
+
+    def drive_model(self):
+        """True if the "drive" energy model is chosen."""
+        field = self.fields.get("ENERGY_MODEL")
+        return field is not None and field.var.get() == "drive"
+
+    def dependencies_changed(self):
+        """Grey out (or hide) the settings that the chosen options do not use."""
+        for name, (controller, used) in ENABLED_WHEN.items():
+            if name in self.fields and controller in self.fields:
+                in_use = used(self.fields[controller].var.get())
+                if controller in HIDE_UNUSED:
+                    self.fields[name].set_visible(in_use)
+                self.fields[name].set_enabled(in_use)
 
     def load_defaults(self):
         """Show the values written in config.py (read again from the file)."""
@@ -605,7 +714,7 @@ class App:
         except (OSError, SyntaxError, ValueError) as error:
             messagebox.showerror("config.py", f"Cannot read config.py:\n{error}")
             return
-        missing = set(settings) ^ set(self.fields)
+        missing = (set(settings) - self.choice_lists) ^ set(self.fields)
         if missing:
             messagebox.showwarning(
                 "config.py",
@@ -647,8 +756,6 @@ class App:
         """
         values, bad = {}, []
         for name, field in self.fields.items():
-            if name in READ_ONLY:
-                continue
             try:
                 values[name] = field.value()
             except ValueError as error:
@@ -675,7 +782,7 @@ class App:
         # Scene: used by the simulation (display) and by the planner.
         scene_box = ttk.LabelFrame(top, text="Scene (simulation and planning)", padding=6)
         scene_box.pack(fill="x", pady=(0, 4))
-        self.scene = tk.StringVar(value="stage_a" if "stage_a" in SCENES else next(iter(SCENES)))
+        self.scene = tk.StringVar(value="empty" if "empty" in SCENES else next(iter(SCENES)))
         for name in SCENES:
             ttk.Radiobutton(scene_box, text=name, value=name, variable=self.scene).pack(
                 side="left", padx=6
@@ -684,7 +791,7 @@ class App:
         # Simulation: mode, buttons and state in one row.
         sim = ttk.LabelFrame(top, text="Simulation", padding=6)
         sim.pack(fill="x", pady=(0, 4))
-        self.sim_mode = tk.StringVar(value="rviz")
+        self.sim_mode = tk.StringVar(value="gazebo")
         ttk.Radiobutton(sim, text="RViz (MoveIt only)", value="rviz",
                         variable=self.sim_mode).pack(side="left")
         ttk.Radiobutton(sim, text="Gazebo + RViz", value="gazebo",
@@ -692,8 +799,8 @@ class App:
         self.sim_button = ttk.Button(sim, text="▶ Run simulation", style="Run.TButton",
                                      command=self.start_simulation)
         self.sim_button.pack(side="left")
-        Tooltip(self.sim_button, "./run.sh (builds the workspace, starts MoveIt + RViz or "
-                                 "Gazebo), then loads the chosen scene")
+        Tooltip(self.sim_button, "./run.sh rviz|gazebo (builds the workspace, starts "
+                                 "MoveIt + RViz or Gazebo), then loads the chosen scene")
         load = ttk.Button(sim, text="Load scene", command=self.load_scene)
         load.pack(side="left", padx=4)
         Tooltip(load, "Load the chosen scene into the running simulation")
@@ -710,7 +817,7 @@ class App:
         ttk.Label(options, text="Start").pack(side="left")
         self.start_pose = ttk.Combobox(options, state="readonly", width=15,
                                        values=[CURRENT_POSE] + list(POSES))
-        self.start_pose.set("home" if "home" in POSES else CURRENT_POSE)
+        self.start_pose.set(CURRENT_POSE)
         self.start_pose.pack(side="left", padx=(4, 12))
         Tooltip(self.start_pose, f"'{CURRENT_POSE}' plans from the robot's pose "
                                  "(needs the running simulation)")
@@ -788,7 +895,7 @@ class App:
 
     def start_simulation(self):
         mode = self.sim_mode.get()
-        cmd = ["bash", os.path.join(REPO_DIR, "run.sh")] + (["gazebo"] if mode == "gazebo" else [])
+        cmd = ["bash", os.path.join(REPO_DIR, "run.sh"), mode]  # "rviz" or "gazebo"
         self.sim_mode_running = mode
         self.output.select(self.logs["Simulation"].master)
         if self.start_job("sim", "Simulation", lambda job: job.call(cmd) == 0):
@@ -1012,9 +1119,24 @@ class App:
             messagebox.showinfo("Play", "Select a pick first.")
             return
         if "sim" not in self.jobs and not messagebox.askyesno(
-            "Play", "Playing needs a running simulation (./run.sh). Continue?"
+            "Play", "Playing needs a running simulation (./run.sh rviz or gazebo). Continue?"
         ):
             return
+        if (
+            self.play_mode.get() == "gazebo"
+            and "sim" in self.jobs
+            and self.sim_mode_running != "gazebo"
+        ):
+            # Executing needs Gazebo (the simulated robot); RViz only shows it.
+            if not messagebox.askyesno(
+                "Play",
+                "The running simulation is RViz only, so there is no robot to "
+                "execute the trajectory on.\n\n"
+                "Show it as an RViz preview instead?\n"
+                "(To execute it: Stop, choose 'Gazebo + RViz', Run simulation.)",
+            ):
+                return
+            self.play_mode.set("rviz")
         cmd = [sys.executable, script("play.py"), selected[0], "--run", self.results_dir]
         if self.play_mode.get() == "gazebo":
             cmd.append("--gazebo")

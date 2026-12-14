@@ -21,13 +21,36 @@ Not here, because they are experiment data rather than settings:
 
 # ---------- robot model and energy (objective f2) ----------
 
-# Motor efficiency mu: electrical energy = mechanical energy / mu. One constant
-# for all joints and operating points (an assumption; 0.83 ... 0.92 typical).
-MOTOR_EFFICIENCY = 0.85
+# Energy model, see objectives/f2_energy.py. Both use the full rigid-body
+# dynamics of the URDF (masses, inertias):
+#   "efficiency": electrical = mechanical energy / MOTOR_EFFICIENCY.
+#   "drive": adds the drives (drive data below): friction, rotor inertia,
+#            gearbox and copper losses; MOTOR_EFFICIENCY is not used.
+ENERGY_MODELS = ("efficiency", "drive")
+ENERGY_MODEL = "efficiency"
 
-# How braking (negative) power is counted, see objectives/f2_energy.py.
+# How braking (negative) power is counted (both models), see
+# objectives/f2_energy.py.
 ENERGY_KINDS = ("bus", "positive", "abs")
 ENERGY_KIND = "bus"
+
+# "efficiency" model only. Motor efficiency mu: electrical energy = mechanical
+# energy / mu. One constant for all joints and operating points (an
+# assumption; 0.83 ... 0.92 typical).
+MOTOR_EFFICIENCY = 0.85
+
+# "drive" model only: drive data, one value per joint (j1, ..., j6).
+# None = not known yet: the "drive" model then refuses to run. Sources: drive
+# data sheets or identification experiments on the robot. With the "drive"
+# model the torque limits also include friction and rotor inertia (the torque
+# the drive must deliver).
+GEAR_RATIO = None  # [-] motor speed / joint speed (u_G), > 0
+TORQUE_CONSTANT = None  # [N m/A] motor torque per current (k_t, motor side), > 0
+# [ohm] winding resistance R, matching TORQUE_CONSTANT: copper loss = R * i^2
+WINDING_RESISTANCE = None
+ROTOR_INERTIA = None  # [kg m^2] motor rotor (+ gear input) inertia J_m, motor side
+FRICTION_VISCOUS = None  # [N m s/rad] viscous friction F_v, joint side (incl. gear)
+FRICTION_COULOMB = None  # [N m] Coulomb friction F_c, joint side (incl. gear)
 
 # ---------- trajectory (B-spline) ----------
 
@@ -53,8 +76,18 @@ START_MAX_SCALE = 5.0
 # ---------- optimizer (NSGA-II, pymoo) ----------
 
 POP_SIZE = 60  # candidates per generation
-N_GEN = 100  # number of generations
+N_GEN = 100  # number of generations (the maximum with STOP_RULE "converged")
 SEED = 1  # random seed (initial population and NSGA-II)
+
+# When the optimizer stops, see optimization/optimize_path.py, termination():
+#   "generations": always after N_GEN generations.
+#   "converged": as soon as the hypervolume of the front has grown by at most
+#                STOP_TOL (relative) over the last STOP_PERIOD generations
+#                (at most N_GEN generations).
+STOP_RULES = ("generations", "converged")
+STOP_RULE = "generations"
+STOP_TOL = 0.005  # smallest hypervolume gain that counts as progress (0.5 %)
+STOP_PERIOD = 30  # [generations] window over which the gain is measured
 LOW = 0.5  # lower bound of each interval = LOW x start timing
 HIGH = 3.0  # upper bound of each interval = HIGH x start timing
 
@@ -80,6 +113,11 @@ BOUND_TOLERANCE = 0.01
 # ---------- planner (planning/plan_paths.py) ----------
 
 PLANNER = "RRTConnect"  # OMPL planner
+# [rad] Longest step of the RRT-type planners (RRTConnect, RRT, RRTstar,
+# KPIECE1, ...) in joint space. 0 = OMPL's choice: 20 % of the joint-space
+# diagonal, about 3 rad for the FR5. Planners without a step (PRM, BITstar)
+# ignore it.
+PLANNER_RANGE = 0.0
 N_PATHS = 10  # number of different paths wanted
 PLAN_TIME = 10.0  # [s] planning time per try
 ATTEMPTS = 1  # tries per path; their best parts are combined

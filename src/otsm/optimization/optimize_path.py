@@ -45,7 +45,11 @@ from pymoo.algorithms.moo.nsga2 import NSGA2
 from pymoo.core.problem import ElementwiseProblem
 from pymoo.operators.crossover.sbx import SBX
 from pymoo.operators.mutation.pm import PM
+from pymoo.core.termination import Termination
+from pymoo.indicators.hv import HV
 from pymoo.optimize import minimize
+from pymoo.termination.collection import TerminationCollection
+from pymoo.termination.max_gen import MaximumGenerationTermination
 
 from otsm import config
 from otsm.constraints.collision import add_collision_arguments, make_checker
@@ -118,6 +122,25 @@ def add_optimizer_arguments(parser):
     )
     parser.add_argument("--seed", type=int, default=config.SEED)
     parser.add_argument(
+        "--stop",
+        default=config.STOP_RULE,
+        choices=config.STOP_RULES,
+        help="stopping rule: always --gen generations, or stop when converged",
+    )
+    parser.add_argument(
+        "--stop-tol",
+        type=float,
+        default=config.STOP_TOL,
+        help="'converged': smallest relative hypervolume gain over --stop-period "
+        "generations that counts as progress",
+    )
+    parser.add_argument(
+        "--stop-period",
+        type=int,
+        default=config.STOP_PERIOD,
+        help="'converged': window length [generations]",
+    )
+    parser.add_argument(
         "--low", type=float, default=config.LOW, help="min = low * start dts"
     )
     parser.add_argument(
@@ -178,6 +201,11 @@ def operator_settings(settings):
             "prob_var": settings["pm_prob_var"],
         },
         "eliminate_duplicates": not settings["keep_duplicates"],
+        "stop": {
+            "rule": settings["stop"],
+            "tol": settings["stop_tol"],
+            "period": settings["stop_period"],
+        },
     }
 
 
@@ -255,6 +283,7 @@ def optimize(
     sbx=None,
     pm=None,
     eliminate_duplicates=config.ELIMINATE_DUPLICATES,
+    stop=None,
     verbose=False,
 ):
     """Run NSGA-II on the time intervals.
@@ -271,6 +300,8 @@ def optimize(
         pm: Polynomial mutation parameters (prob, eta, prob_var); None = the
             config.py defaults (PM_*).
         eliminate_duplicates: Drop duplicate candidates in each generation.
+        stop: Stopping rule, dict(rule, tol, period); None = the config.py
+            defaults (STOP_*). See termination().
         verbose: Print pymoo's progress table.
 
     Returns:
@@ -295,13 +326,85 @@ def optimize(
         mutation=PM(**pm),
         eliminate_duplicates=eliminate_duplicates,
     )
+    if stop is None:
+        stop = dict(rule=config.STOP_RULE, tol=config.STOP_TOL, period=config.STOP_PERIOD)
     return minimize(
         TimingProblem(evaluator, lower, upper),
         algorithm,
-        ("n_gen", gen),
+        termination(gen, **stop),
         seed=seed,
         verbose=verbose,
     )
+
+
+class HypervolumeStagnation(Termination):
+    """Stop when the front's hypervolume has stopped growing.
+
+    Every generation, the current feasible front is compared with the front
+    of `period` generations earlier: both are scaled together to 0 ... 1 per
+    objective (ideal to nadir of the two), and their hypervolumes are computed
+    with the reference point 1.1. The run stops when the gain is at most
+    `tol` x the current hypervolume. Comparing over a window (not generation
+    to generation) and scaling both fronts together makes the test robust
+    against the front's points being reshuffled along the front, which
+    changes its extremes from one generation to the next without real
+    progress. Never stops before a feasible solution exists.
+
+    Args:
+        tol: Smallest relative hypervolume gain over `period` generations
+            that counts as progress (0.005 = 0.5 %).
+        period: Window length [generations].
+    """
+
+    def __init__(self, tol, period):
+        super().__init__()
+        self.tol, self.period = tol, period
+        self.fronts = []  # feasible fronts of the last period + 1 generations
+
+    def _update(self, algorithm):
+        opt = algorithm.opt
+        front = opt.get("F")[opt.get("feas")]
+        self.fronts = (self.fronts + [front])[-(self.period + 1):]
+        old = self.fronts[0]
+        if len(self.fronts) <= self.period or len(old) == 0 or len(front) == 0:
+            return 0.0
+        both = np.vstack((old, front))
+        ideal = both.min(axis=0)
+        span = np.where(both.max(axis=0) > ideal, both.max(axis=0) - ideal, 1.0)
+        indicator = HV(ref_point=np.full(both.shape[1], 1.1))
+        hv_old = indicator.do((old - ideal) / span)
+        hv_now = indicator.do((front - ideal) / span)
+        return 1.0 if hv_now - hv_old <= self.tol * hv_now else 0.0
+
+
+def termination(gen, rule, tol, period):
+    """When NSGA-II stops.
+
+    "generations": after exactly `gen` generations.
+    "converged": also earlier, as soon as the hypervolume of the front has
+    grown by at most `tol` (relative) over the last `period` generations
+    (see HypervolumeStagnation).
+
+    Args:
+        gen: Number of generations (the maximum for "converged").
+        rule: "generations" or "converged".
+        tol: Smallest relative hypervolume gain that counts as progress.
+        period: Window length [generations].
+
+    Returns:
+        pymoo Termination.
+    """
+    max_gen = MaximumGenerationTermination(gen)
+    if rule == "generations":
+        return max_gen
+    if rule != "converged":
+        raise ValueError(f"unknown stopping rule: {rule}")
+    return TerminationCollection(max_gen, HypervolumeStagnation(tol, period))
+
+
+def generations_run(res):
+    """Number of generations NSGA-II actually ran (pymoo's counter is one ahead)."""
+    return int(res.algorithm.n_gen) - 1
 
 
 def pick_solutions(F, weights=config.COMPROMISE_WEIGHTS):
@@ -472,6 +575,11 @@ def main():
         **operator_settings(settings),
         verbose=True,
     )
+    generations = generations_run(res)
+    print(
+        f"{generations} generations ({args.stop}), "
+        f"{res.algorithm.evaluator.n_eval} evaluations"
+    )
     if res.X is None:
         raise SystemExit(
             "No candidate kept all limits and avoided all obstacles. Try a larger "
@@ -531,6 +639,8 @@ def main():
                 "G": G.tolist(),
                 "constraint_names": NAMES,
                 "picks": picks,
+                "generations": generations,
+                "evaluations": int(res.algorithm.evaluator.n_eval),
             },
             f,
             indent=2,
@@ -540,7 +650,8 @@ def main():
         F_start,
         picks,
         os.path.join(out, "pareto.png"),
-        f"energy: {args.kind}, pop {args.pop}, gen {args.gen}, seed {args.seed}",
+        f"energy: {config.ENERGY_MODEL}/{args.kind}, pop {args.pop}, gen {args.gen}, "
+        f"seed {args.seed}",
     )
     print("\nSaved to", out)
     # Solutions at a bound suggest the bounds (--low/--high) are too tight.
