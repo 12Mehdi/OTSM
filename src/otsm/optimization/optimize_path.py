@@ -149,6 +149,9 @@ def add_optimizer_arguments(parser):
         "--no-collision", action="store_true", help="skip the collision check"
     )
     parser.add_argument("--out", default=None, help="output folder")
+    parser.add_argument(
+        "--no-show", action="store_true", help="do not open the Pareto plot when done"
+    )
 
 
 def operator_settings(settings):
@@ -417,7 +420,8 @@ def main():
     )
     add_optimizer_arguments(parser)
     args = parser.parse_args()
-    settings = vars(args)
+    # Everything that decides the result (not: whether the plot is opened).
+    settings = {name: value for name, value in vars(args).items() if name != "no_show"}
 
     meta = load_trajectory(args.trajectory)["meta"]
     waypoints, degree = meta["waypoints"], meta["degree"]
@@ -545,7 +549,11 @@ def main():
         np.isclose(X, lower, rtol=tolerance) | np.isclose(X, upper, rtol=tolerance)
     ).any(axis=1)
     print(f"{on_edge.sum()} of {len(X)} solutions have an interval at --low or --high")
-    subprocess.Popen(["xdg-open", os.path.join(out, "pareto.png")])
+    if not args.no_show:
+        try:
+            subprocess.Popen(["xdg-open", os.path.join(out, "pareto.png")])
+        except OSError:  # no desktop (e.g. over SSH): the PNG is saved anyway
+            pass
 
 
 if __name__ == "__main__":

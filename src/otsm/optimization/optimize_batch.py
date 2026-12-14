@@ -255,11 +255,11 @@ def main():
     folder = find_batch(args.batch)
     paths = load_paths(folder)
     print(f"{len(paths)} paths from {folder}")
-    # Everything that decides the result (not: input folder, jobs, output).
+    # Everything that decides the result (not: input folder, jobs, output, display).
     settings = {
         name: value
         for name, value in vars(args).items()
-        if name not in ("batch", "jobs", "out")
+        if name not in ("batch", "jobs", "out", "no_show")
     }
     settings["collision"] = not args.no_collision
     jobs = [
@@ -379,6 +379,7 @@ def main():
                     dict(sol, path=results[sol["path"]]["name"]) for sol in front
                 ],
                 "picks": {k: v for k, v in picks.items()},
+                "seconds": round(time.time() - t0, 1),  # whole optimization
             },
             fh,
             indent=2,
@@ -392,10 +393,11 @@ def main():
         f"seed {args.seed}",
     )
     print(f"\nSaved to {out}  (total {time.time() - t0:.0f} s)")
-    try:
-        subprocess.Popen(["xdg-open", os.path.join(out, "pareto_all_paths.png")])
-    except OSError:  # no desktop (e.g. over SSH): the PNG is saved anyway
-        pass
+    if not args.no_show:
+        try:
+            subprocess.Popen(["xdg-open", os.path.join(out, "pareto_all_paths.png")])
+        except OSError:  # no desktop (e.g. over SSH): the PNG is saved anyway
+            pass
 
 
 if __name__ == "__main__":

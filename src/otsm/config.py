@@ -7,6 +7,11 @@ file (path, Pareto front) stores the values used and a copy of this whole
 module (see snapshot()), together with the git commit, so every result can be
 reproduced.
 
+The GUI (gui.py) changes values for one run without editing this file: it sets
+the environment variable OTSM_CONFIG to a JSON object {NAME: value}, which
+replaces the values below when this module is imported (see _apply_overrides()).
+snapshot() then records the values actually used.
+
 Not here, because they are experiment data rather than settings:
   - obstacles and workcell geometry  -> scenes/scenes.py
   - named start/goal poses           -> planning/poses.py
@@ -97,3 +102,27 @@ def snapshot():
         for name, value in globals().items()
         if name.isupper()
     }
+
+
+def _apply_overrides():
+    """Replace settings with the values in $OTSM_CONFIG (JSON), if it is set.
+
+    Unknown names are an error, so that a typo cannot be silently ignored.
+    Lists are turned back into tuples where the default is a tuple.
+    """
+    import json
+    import os
+
+    text = os.environ.get("OTSM_CONFIG")
+    if not text:
+        return
+    settings = globals()
+    for name, value in json.loads(text).items():
+        if not name.isupper() or name not in settings:
+            raise ValueError(f"OTSM_CONFIG: unknown setting {name!r}")
+        if isinstance(settings[name], tuple):
+            value = tuple(value)
+        settings[name] = value
+
+
+_apply_overrides()
