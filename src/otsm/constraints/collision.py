@@ -23,10 +23,12 @@ collision) and self-collision setting.
 Sign convention (same as limits.py): g <= 0 -> no collision.
     g = share of the checked poses that collide (0.25 = a quarter of them)
 
-The poses are not checked at every time sample (too slow) but whenever some
-joint has moved by `step` rad since the last checked pose (default 0.01 rad =
-0.57 deg, about 1 cm at 1 m reach). The timing does not change how far the
-joints move, so the number of checks stays about the same for every candidate.
+The poses are not checked at every time sample (too slow) but evenly along the
+joint-space path, at most `step` rad apart (default 0.01 rad = 0.57 deg, about
+1 cm at 1 m reach), interpolated between two samples where needed. So the
+check does not depend on config.SAMPLE_DT: fast motion and coarse sampling
+leave no unchecked gaps. The timing does not change how far the joints move,
+so the number of checks stays about the same for every candidate.
 """
 
 import os
@@ -377,23 +379,34 @@ class CollisionChecker:
                     return found
         return found
 
-    def check_indices(self, q):
-        """Indices of the samples to check.
+    def check_poses(self, q):
+        """The poses to check along a sampled trajectory.
+
+        The poses are spread evenly along the joint-space path (measured as
+        the largest joint motion, summed over the samples), one every `step`
+        rad, interpolated linearly between two samples where needed. So two
+        checked poses are never more than `step` apart, however far apart the
+        time samples are (fast motion, coarse SAMPLE_DT).
 
         Args:
             q: Sampled joint angles [rad], shape (N, 6).
 
         Returns:
-            list of int: First and last sample, plus every sample where some
-            joint has moved by >= `step` rad since the last checked one.
+            ndarray: Joint angles [rad] of the poses to check, shape (M, 6),
+            the first and last sample included.
         """
-        indices, last = [0], q[0]
-        for k in range(1, len(q) - 1):
-            if np.abs(q[k] - last).max() >= self.step:
-                indices.append(k)
-                last = q[k]
-        indices.append(len(q) - 1)
-        return indices
+        q = np.asarray(q, dtype=float)
+        if len(q) < 2:
+            return q
+        seg = np.abs(np.diff(q, axis=0)).max(axis=1)  # largest joint motion per sample
+        along = np.concatenate(([0.0], np.cumsum(seg)))  # path position of each sample
+        n = max(int(np.ceil(along[-1] / self.step)), 1)  # spacing <= step
+        targets = np.linspace(0.0, along[-1], n + 1)
+        k = np.clip(np.searchsorted(along, targets, side="right") - 1, 0, len(seg) - 1)
+        frac = np.divide(
+            targets - along[k], seg[k], out=np.zeros_like(targets), where=seg[k] > 0
+        )
+        return q[k] + np.clip(frac, 0.0, 1.0)[:, None] * (q[k + 1] - q[k])
 
     def g(self, q):
         """Collision constraint value for a sampled trajectory.
@@ -408,6 +421,6 @@ class CollisionChecker:
             float: Share of the checked poses in collision, in [0, 1]
             (0 = free, so g <= 0 means the constraint is kept).
         """
-        indices = self.check_indices(np.asarray(q))
-        n_colliding = sum(1 for k in indices if self.hits(q[k], first=True))
-        return n_colliding / len(indices)
+        poses = self.check_poses(q)
+        n_colliding = sum(1 for pose in poses if self.hits(pose, first=True))
+        return n_colliding / len(poses)
