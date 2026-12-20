@@ -100,7 +100,7 @@
       lower="-3.0543"
       upper="3.0543"
       effort="150"
-      velocity="3.15" />
+      velocity="3.14" />
     <calibration
       rising="0"
       falling="0" />
@@ -169,7 +169,7 @@
       lower="-4.6251"
       upper="1.4835"
       effort="150"
-      velocity="3.15" />
+      velocity="3.14" />
     <calibration
       rising="0"
       falling="0" />
@@ -235,10 +235,10 @@
     <axis
       xyz="0 0 1" />
     <limit
-      lower="-2.8274"
-      upper="2.8274"
+      lower="-2.7925"
+      upper="2.7925"
       effort="150"
-      velocity="3.15" />
+      velocity="3.14" />
     <calibration
       rising="0"
       falling="0" />
@@ -246,8 +246,8 @@
       damping="0"
       friction="0" />
     <safety_controller
-      soft_lower_limit="-2.8274"
-      soft_upper_limit="2.8274"
+      soft_lower_limit="-2.7925"
+      soft_upper_limit="2.7925"
       k_position="15"
       k_velocity="10" />
   </joint>
@@ -307,7 +307,7 @@
       lower="-4.6251"
       upper="1.4835"
       effort="28"
-      velocity="3.2" />
+      velocity="3.14" />
     <calibration
       rising="0"
       falling="0" />
@@ -376,7 +376,7 @@
       lower="-3.0543"
       upper="3.0543"
       effort="28"
-      velocity="3.2" />
+      velocity="3.14" />
     <calibration
       rising="0"
       falling="0" />
@@ -445,7 +445,7 @@
       lower="-3.0543"
       upper="3.0543"
       effort="28"
-      velocity="3.2" />
+      velocity="3.14" />
     <calibration
       rising="0"
       falling="0" />
