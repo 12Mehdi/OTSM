@@ -690,6 +690,10 @@ class App:
         # Width with every setting shown, so that hidden ones fit when shown.
         inner.update_idletasks()
         canvas.configure(width=inner.winfo_reqwidth())
+        # Start with every section folded (click a header to open it).
+        for section in self.sections.values():
+            if section.open:
+                section.toggle()
         self.dependencies_changed()
         self.update_changed()
 
