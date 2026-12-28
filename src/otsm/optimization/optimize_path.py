@@ -285,6 +285,7 @@ def optimize(
     eliminate_duplicates=config.ELIMINATE_DUPLICATES,
     stop=None,
     verbose=False,
+    callback=None,
 ):
     """Run NSGA-II on the time intervals.
 
@@ -303,6 +304,9 @@ def optimize(
         stop: Stopping rule, dict(rule, tol, period); None = the config.py
             defaults (STOP_*). See termination().
         verbose: Print pymoo's progress table.
+        callback: Called with the pymoo algorithm after every generation
+            (e.g. to record the front over time, tuning/optimizer_study.py);
+            None = nothing.
 
     Returns:
         pymoo Result: res.X (dts), res.F (objectives) and res.G (constraints)
@@ -334,6 +338,7 @@ def optimize(
         termination(gen, **stop),
         seed=seed,
         verbose=verbose,
+        callback=callback,
     )
 
 

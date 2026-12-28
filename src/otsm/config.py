@@ -88,8 +88,8 @@ STOP_RULES = ("generations", "converged")
 STOP_RULE = "generations"
 STOP_TOL = 0.005  # smallest hypervolume gain that counts as progress (0.5 %)
 STOP_PERIOD = 30  # [generations] window over which the gain is measured
-LOW = 0.5  # lower bound of each interval = LOW x start timing
-HIGH = 3.0  # upper bound of each interval = HIGH x start timing
+LOW = 0.25  # lower bound of each interval = LOW x start timing (0.5 cut off the fast end)
+HIGH = 5.0  # upper bound of each interval = HIGH x start timing (3.0 cut off the slow end)
 
 # Variation operators. The values are pymoo 0.6.2's own NSGA-II defaults,
 # written out so that they are visible, recorded and changeable.
